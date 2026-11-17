@@ -3,10 +3,8 @@
 from __future__ import annotations
 
 import logging
-import queue
 import threading
 import tkinter as tk
-from copy import deepcopy
 from dataclasses import asdict
 
 log = logging.getLogger("ax206_dashboard.shell")
@@ -60,7 +58,9 @@ class StudioWindow:
         self.desktop = None
         from ax206_dashboard.live import LiveDashboards
 
-        self.live_dashboards = engine if engine is not None else LiveDashboards(studio.push_dashboard)
+        self.live_dashboards = engine if engine is not None else LiveDashboards(
+            studio.push_dashboard, show_mosaic=lambda key, pixels: studio.show(key, pixels),
+        )
         self.color = "ff8800"
         self._nav: dict[str, tk.Button] = {}
         self._pages: dict[str, tk.Frame] = {}
@@ -71,7 +71,6 @@ class StudioWindow:
         self.p = palette_for(studio.settings.theme)
         self.plugins = _plugin_library(studio.settings)
         self._page = "displays"
-        self._mosaic_pending = set()
         self.workspace_mode = 'edit'
         root.title("AX206 Dashboard Studio")
         root.configure(bg=self.p.bg)
@@ -681,14 +680,12 @@ class StudioWindow:
         if not name:
             self._act("Select a target display first.")
             return
-        if name in self._mosaic_pending:
-            self.status.configure(text=f"Mosaic is sending to {name}. Push again when it finishes.")
-            return
         self.live_dashboards.start(name, self.designer_page.widgets)
         self.status.configure(text=f"Live updates: {name} · every second")
 
     def _stop_live(self) -> None:
         self.live_dashboards.stop()
+        self.mosaic_page.stop_updates()
         self.status.configure(text="Live updates stopped.")
 
     def _tick_live(self) -> None:
@@ -709,6 +706,9 @@ class StudioWindow:
         if configure_weather:
             configure_weather(self.sources_page.weather_config())
         updates = self.live_dashboards.tick(fields)
+        mosaic_update = getattr(self.live_dashboards, 'mosaic_update', None)
+        if mosaic_update is not None:
+            self.mosaic_page.apply_live_update(mosaic_update)
         telemetry = getattr(self.live_dashboards, 'telemetry', None)
         refreshed = telemetry is not None and telemetry is not getattr(self, '_last_telemetry', None)
         if refreshed:
@@ -740,56 +740,23 @@ class StudioWindow:
         if self._page == 'mosaic' and (refreshed or updates):
             self.mosaic_page.refresh_preview()
         active = list(self.live_dashboards.targets)
+        if mosaic_update and mosaic_update['active']:
+            active.append('Mosaic')
         self.designer_page.live_status.configure(text='LIVE · ' + ', '.join(active) if active else 'UPDATES STOPPED')
 
     def _push_preview(self) -> None:
         self._push_design(self.preview_name.get())
 
-    def _push_mosaic(self, arrangement, finished) -> None:
-        from functools import partial
-
-        from ax206_dashboard.mosaic import LANDSCAPE_ORIENTATIONS, push_mosaic
-
+    def _push_mosaic(self, arrangement, revision) -> str | None:
         names = arrangement.displays
         panels = {panel.name: asdict(panel) for panel in self.studio.desk.store.displays if panel.name in names}
-        widgets = deepcopy(self.designer_page.widgets)
-        pending = {name for name, panel in panels.items()
-                   if panel['orientation'] in LANDSCAPE_ORIENTATIONS}
-        begin = getattr(self.live_dashboards, 'begin_mosaic', None)
         try:
-            if begin is None:
-                inflight = self.live_dashboards.stop_targets(pending)
-                send = partial(push_mosaic, arrangement, widgets, panels, self.studio.show, inflight=inflight)
-            else:
-                send = begin(arrangement, widgets, panels)
+            self.live_dashboards.start_mosaic(arrangement, self.designer_page.widgets, panels, revision)
         except Exception as exc:
             self.status.configure(text=f"Mosaic could not start: {exc}")
-            finished(dict.fromkeys(names, str(exc) or type(exc).__name__))
-            return
-        self._mosaic_pending = pending
-        replies = queue.SimpleQueue()
-
-        def work():
-            try:
-                result = send()
-            except Exception as exc:
-                result = dict.fromkeys(names, str(exc) or type(exc).__name__)
-            replies.put(result)
-
-        def poll():
-            try:
-                result = replies.get_nowait()
-            except queue.Empty:
-                self.root.after(30, poll)
-                return
-            self._mosaic_pending.clear()
-            sent = sum(error is None for error in result.values())
-            self.status.configure(text=f"Mosaic sent to {sent} of {len(names)} assigned displays.")
-            finished(result)
-
-        self.status.configure(text="Sending Mosaic…")
-        threading.Thread(target=work, daemon=True).start()
-        self.root.after(30, poll)
+            return str(exc) or type(exc).__name__
+        self.status.configure(text="Mosaic live updates started.")
+        return None
 
     def _save_mosaic(self) -> None:
         log.debug("save mosaic %s", self.mosaic_name.get())

@@ -87,7 +87,7 @@ class MosaicArrangement:
         raise ValueError("Unsupported saved mosaic layout.")
 
 
-def push_mosaic(arrangement, widgets, panels, show, *, inflight=()):
+def push_mosaic(arrangement, widgets, panels, show, *, inflight=(), cancelled=None):
     """Render one device-depth snapshot and send its assigned landscape slices.
 
     Panels are keyed by saved name. Each result is None on success or a
@@ -108,7 +108,7 @@ def push_mosaic(arrangement, widgets, panels, show, *, inflight=()):
             results[name] = "Use a landscape orientation for Mosaic."
         else:
             targets.append((index, name, panel))
-    if not targets:
+    if not targets or (cancelled is not None and cancelled.is_set()):
         return results
 
     frame = memoryview(render_dashboard(widgets, width, height))
@@ -120,6 +120,8 @@ def push_mosaic(arrangement, widgets, panels, show, *, inflight=()):
         pixels = b"".join(frame[y * stride + left * 2:y * stride + right * 2] for y in range(top, bottom))
         try:
             pixels = _transform(pixels, PHYSICAL_WIDTH, PHYSICAL_HEIGHT, panel["backlight"], panel["orientation"])
+            if cancelled is not None and cancelled.is_set():
+                break
             show(panel["key"], pixels)
         except Exception as exc:
             results[name] = str(exc) or type(exc).__name__

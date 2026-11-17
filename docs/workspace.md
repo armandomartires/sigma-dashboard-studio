@@ -87,17 +87,22 @@ Older records with a supported grid open in their saved display order with
 compensation off.
 
 Mosaic scales the current Designer canvas to fill the merged width and height.
-It uses the current widget values and unsaved layout edits. The preview masks
-bezel gaps and empty slots. **Push** takes one snapshot, renders it once, and
-sends each assigned AX206 its own 480 × 320 crop. Artwork under a compensated
-gap is omitted from the panels. Each slice uses its panel's saved brightness
-and landscape orientation. Portrait settings need to be changed to a
-landscape orientation for this grid.
+The preview masks bezel gaps and empty slots. **Push** snapshots the current
+layout, tile assignments and panel settings. The engine refreshes widget
+readings, renders one shared frame each second, and sends each assigned AX206
+its own 480 × 320 crop. Artwork under a compensated gap is skipped. Slices use
+the pushed brightness and landscape orientation. Portrait panels require a
+landscape setting for this grid.
 
-Each tile reports its own result. A disconnected panel can fail while the
-other panels receive their slices. Mosaic replaces any Designer refresh on
-the addressed landscape panels after their in-flight frames finish. Other
-panels keep refreshing. Push again to send newer readings or layout edits.
+A busy Mosaic skips ticks. A disconnected or failed tile stops independently,
+and **Push** retries it. Push again to apply editing or arrangement changes.
+Mosaic takes over its assigned landscape panels after existing Designer writes
+finish. A Designer Push takes back its selected panel. Other panels keep
+refreshing. **Stop Updates** stops Mosaic and Designer streams, leaving the
+last frame visible. An active USB write can finish.
+
+Restarting the engine resumes the active Mosaic. After quitting and reopening
+Studio, use **Push** to start Mosaic again.
 
 System Monitor in the Designer widget list includes **NET IN / OUT · SPARKLINE**. It combines inbound/outbound traffic with distinct labelled lines on one shared MB/s scale. Canvas saves and session restoration retain both source bindings.
 

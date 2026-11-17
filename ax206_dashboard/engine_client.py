@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import base64
 from dataclasses import asdict
-from functools import partial
+from copy import deepcopy
 import json
 from pathlib import Path
 import queue
@@ -31,6 +31,8 @@ class EngineClient:
         self.watch = watch
         self.fake = fake
         self.targets = {}
+        self._mosaic = None
+        self.mosaic_update = None
         self.events = queue.SimpleQueue()
         self._pending = {}
         self._lock = threading.Lock()
@@ -90,6 +92,8 @@ class EngineClient:
                 continue
             self._panels[name] = panel
             self._write({'op': 'start', 'panel': panel, 'widgets': widgets})
+        if self._mosaic is not None:
+            self._write(self._mosaic)
 
     def _panel(self, name):
         return asdict(next(panel for panel in self.panel_provider() if panel.name == name))
@@ -125,9 +129,6 @@ class EngineClient:
             self.process.stdin.flush()
 
     def request(self, op, **fields):
-        return self._await_request(*self._submit_request(op, **fields))
-
-    def _submit_request(self, op, **fields):
         reply = queue.Queue()
         with self._lock:
             self._serial += 1
@@ -135,14 +136,6 @@ class EngineClient:
             self._pending[ident] = (self.process, reply)
         try:
             self._write({'id': ident, 'op': op, **fields})
-        except Exception:
-            with self._lock:
-                self._pending.pop(ident, None)
-            raise
-        return ident, reply
-
-    def _await_request(self, ident, reply):
-        try:
             response = reply.get(timeout=60)
             if response.get('error'):
                 raise RuntimeError(response['error'])
@@ -157,9 +150,14 @@ class EngineClient:
         self._panels[name] = self._panel(name)
         if self.process.poll() is None:
             self._write({'op': 'start', 'panel': self._panels[name], 'widgets': self.targets[name]})
+        if self._mosaic is not None:
+            panel = self._mosaic['panels'].get(name)
+            if panel and panel['orientation'] in LANDSCAPE_ORIENTATIONS and name not in self._mosaic['excluded']:
+                self._mosaic['excluded'].append(name)
 
     def stop(self):
         self.targets.clear()
+        self._mosaic = self.mosaic_update = None
         if not self._closed and self.process.poll() is None:
             self._write({'op': 'stop'})
 
@@ -206,6 +204,7 @@ class EngineClient:
             reader = self.sensor_reader
             self.sensor_reader = None
         self.targets.clear()
+        self._mosaic = self.mosaic_update = None
         self._terminate()
         if reader is not None:
             reader.close()
@@ -264,6 +263,9 @@ class EngineClient:
             if event.get('event') == 'telemetry':
                 self.telemetry = self._sweep(event['sweep'])
                 continue
+            if event.get('event') == 'mosaic':
+                self._accept_mosaic(event)
+                continue
             if event['name'] not in self.targets:
                 continue
             # Keep desired layouts even after a frame error. The engine stops
@@ -281,13 +283,32 @@ class EngineClient:
     def show(self, key, pixels):
         self.request('show', key=key, pixels=base64.b64encode(pixels).decode('ascii'))
 
-    def begin_mosaic(self, arrangement, widgets, panels):
-        ticket = self._submit_request('mosaic', arrangement=arrangement.record(''), widgets=widgets, panels=panels)
+    def start_mosaic(self, arrangement, widgets, panels, revision):
+        command = {'op': 'mosaic', 'arrangement': arrangement.record(''), 'widgets': deepcopy(widgets),
+                   'panels': deepcopy(panels), 'revision': revision, 'excluded': []}
+        if self.process.poll() is None:
+            self._write(command)
         # A later engine restart must not revive replaced Designer streams.
         for name in arrangement.displays:
             if name in panels and panels[name]['orientation'] in LANDSCAPE_ORIENTATIONS:
                 self.targets.pop(name, None)
-        return partial(self._await_request, *ticket)
+        self._mosaic = command
+        self.mosaic_update = None
+
+    def _accept_mosaic(self, event):
+        mosaic = self._mosaic
+        if mosaic is None or mosaic['revision'] != event['revision']:
+            return
+        # A locally requested Designer handoff can precede older events in the pipe.
+        requested = set(mosaic['excluded']) - set(event['excluded'])
+        active = set(event['active']) - requested
+        previous = self.mosaic_update['results'] if self.mosaic_update else {}
+        results = {name: error for name, error in previous.items() if error is not None}
+        results.update({name: error for name, error in event['results'].items() if name not in requested})
+        mosaic['excluded'] = sorted(requested | set(event['excluded']))
+        self.mosaic_update = {**event, 'active': sorted(active), 'results': results}
+        if not active:
+            self._mosaic = None
 
     def present(self, panel, *, text):
         self.request('present', panel=asdict(panel), text=text)

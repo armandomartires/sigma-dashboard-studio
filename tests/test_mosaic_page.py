@@ -26,9 +26,11 @@ def _host(root):
         def show(self, page: str) -> None:
             self.shown = page
 
-        def _push_mosaic(self, arrangement, finished):
-            self.pushed = arrangement.displays
-            finished({"Right": None, "Left": "Disconnected"})
+        def _push_mosaic(self, arrangement, revision):
+            self.pushed = arrangement.displays, revision
+
+        def _stop_live(self):
+            self.page.stop_updates()
 
         def _act(self, error, ok: str = "") -> None:
             self.acted = error
@@ -48,6 +50,7 @@ def test_mosaic_page_matches_the_mockup_and_assigns_panels(tk_root) -> None:
     host = _host(root)
     frame = __import__("tkinter").Frame(root)
     page = MosaicPage(frame, host)
+    host.page = page
     blob = "\n".join(_texts(frame))
     assert "ARRANGEMENT" in blob
     assert "MOSAIC CANVAS" in blob
@@ -68,8 +71,13 @@ def test_mosaic_page_matches_the_mockup_and_assigns_panels(tk_root) -> None:
     assert "Right" in shown
     assert "Left" in shown
     page.push.invoke()
-    assert host.pushed == ("Right", "Left")
-    assert {"SENT", "FAILED", "Disconnected"} <= set(_texts(host.tiles))
+    assert host.pushed == (("Right", "Left"), 1)
+    update = {"revision": 1, "results": {"Right": None, "Left": "Disconnected"}, "active": ["Right"]}
+    page.apply_live_update(update)
+    assert {"LIVE", "FAILED", "Disconnected"} <= set(_texts(host.tiles))
+    page.stop.invoke()
+    page.apply_live_update(update)
+    assert page.live_status.cget("text") == "STOPPED"
     page.radios["1x2"].invoke()
     assert "480 × 664" in page.merged.cget("text")
     assert "X 0-479 · Y 344-663" in _texts(host.tiles)
@@ -186,18 +194,17 @@ def test_studio_mosaic_push_uses_current_widgets_and_actual_results(tk_root, tmp
     monkeypatch.setattr(render, "render_dashboard", raster)
     try:
         page.push.invoke()
-        assert page.push.cget("state") == "disabled"
-        window._push_design("Left")
-        assert "Mosaic is sending to Left" in window.status.cget("text")
-        assert "Left" not in window.live_dashboards.targets
+        assert page.live_status.cget("text") == "STARTING"
         end = time.monotonic() + 5
-        while page._sending and time.monotonic() < end:
+        while page._live_update is None and time.monotonic() < end:
             tk_root.update()
             time.sleep(.01)
         assert seen == [("Unsaved designer edit", 984, 320)]
         assert [key for key, _ in writes] == ["left", "right"]
         assert len(writes[0][1]) == len(writes[1][1]) == 480 * 320 * 2
-        assert "Mosaic sent to 1 of 2" in window.status.cget("text")
-        assert {"SENT", "FAILED", "USB disconnected"} <= set(_texts(window.tiles))
+        assert page.live_status.cget("text") == "LIVE · 1"
+        assert {"LIVE", "FAILED", "USB disconnected"} <= set(_texts(window.tiles))
+        page.stop.invoke()
+        assert page.live_status.cget("text") == "STOPPED"
     finally:
         window._close_engine()

@@ -45,7 +45,7 @@ def test_real_engine_restarts_and_retains_active_design():
     assert client.process.poll() is not None
 
 
-def test_real_engine_accepts_mosaic_and_keeps_unrelated_refreshes():
+def test_real_engine_replays_live_mosaic_and_keeps_unrelated_refreshes():
     from dataclasses import asdict
 
     from ax206_dashboard.mosaic import MosaicArrangement
@@ -53,18 +53,36 @@ def test_real_engine_accepts_mosaic_and_keeps_unrelated_refreshes():
     left = SavedDisplay('Left', 'left')
     other = SavedDisplay('Other', 'other')
     client = EngineClient(lambda: [left, other], watch=False, fake=True)
+
+    def next_mosaic(previous=None):
+        deadline = time.monotonic() + 8
+        while time.monotonic() < deadline:
+            client.tick([])
+            if client.mosaic_update is not None and client.mosaic_update is not previous:
+                return client.mosaic_update
+            time.sleep(.05)
+        raise AssertionError('No live Mosaic frame received')
+
     try:
         client.start('Left', default_widgets())
         assert _frame(client)[0] == 'Left'
         client.start('Other', default_widgets())
-        finish = client.begin_mosaic(MosaicArrangement('2x1', ('Left', 'Missing')), default_widgets(),
-                                     {'Left': asdict(left)})
+        client.start_mosaic(MosaicArrangement('2x1', ('Left', 'Missing')), default_widgets(),
+                            {'Left': asdict(left)}, revision=1)
         assert set(client.targets) == {'Other'}
-        assert finish() == {
+        first = next_mosaic()
+        assert first['active'] == ['Left']
+        assert first['results'] == {
             'Left': None, 'Missing': 'Display is no longer saved.',
         }
+        second = next_mosaic(first)
+        client.restart()
+        assert next_mosaic(second)['active'] == ['Left']
         assert _frame(client)[0] == 'Other'
-        assert _frame(client)[0] == 'Other'
+        client.stop()
+        client.restart()
+        assert client.mosaic_update is None
+        assert client._mosaic is None
     finally:
         client.close()
 

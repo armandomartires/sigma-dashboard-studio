@@ -23,8 +23,9 @@ class MosaicPage:
         self.custom = False
         self.slots: list[tk.StringVar] = []
         self._displays: list[dict] = []
-        self._sending = False
-        self._last_push = None
+        self._revision = 0
+        self._live_arrangement = None
+        self._live_update = None
         self._visible = False
         self._preview_size = None
         self._preview_epoch = 0
@@ -66,6 +67,8 @@ class MosaicPage:
         shell._button(actions, "↓  SAVE MOSAIC", self._save).pack(side="left", padx=4)
         self.push = shell._button(actions, "↑  PUSH TO 0 DISPLAYS", self._push)
         self.push.pack(side="left", padx=4)
+        self.stop = shell._button(actions, "STOP UPDATES", shell._stop_live)
+        self.stop.pack(side="left", padx=4)
 
         body = tk.Frame(page, bg=self.p.bg)
         body.pack(fill="both", expand=True, padx=24, pady=(0, 16))
@@ -104,6 +107,8 @@ class MosaicPage:
         rhead = tk.Frame(right, bg=self.p.surface)
         rhead.pack(fill="x", padx=12, pady=(12, 0))
         tk.Label(rhead, text="SLICES", bg=self.p.surface, fg=self.p.text1, font=NAV).pack(side="left")
+        self.live_status = tk.Label(rhead, text="STOPPED", bg=self.p.surface, fg=self.p.text3, font=DATA)
+        self.live_status.pack(side="right", padx=(12, 0))
         self.shell.tiles = tk.Frame(right, bg=self.p.surface)
         self.shell.tiles.pack(fill="both", expand=True, padx=12, pady=8)
 
@@ -296,20 +301,31 @@ class MosaicPage:
 
     def _push(self) -> None:
         arrangement = self._arrangement()
-        if self._sending or not arrangement.displays:
+        if not arrangement.displays:
             return
-        self._sending = True
-        self._last_push = None
-        self._update_labels()
+        revision = self._revision + 1
+        error = self.shell._push_mosaic(arrangement, revision)
+        if error:
+            return
+        self._revision = revision
+        self._live_arrangement = arrangement
+        self._live_update = None
+        self.live_status.configure(text="STARTING")
         self._draw_slices()
 
-        def finished(results):
-            self._sending = False
-            self._last_push = (arrangement, results)
-            self._update_labels()
-            self._draw_slices()
+    def apply_live_update(self, update):
+        if (self._live_arrangement is None or update['revision'] != self._revision
+                or update is self._live_update):
+            return
+        self._live_update = update
+        count = len(update['active'])
+        self.live_status.configure(text=f"LIVE · {count}" if count else "STOPPED")
+        self._draw_slices()
 
-        self.shell._push_mosaic(arrangement, finished)
+    def stop_updates(self):
+        self._live_arrangement = self._live_update = None
+        self.live_status.configure(text="STOPPED")
+        self._draw_slices()
 
     def _relayout(self) -> None:
         self._ensure_slots()
@@ -324,8 +340,8 @@ class MosaicPage:
         cols, rows = arrangement.grid
         self.merged.configure(text=f"{width} × {height} PX · {cols} × {rows} TILES · BEZEL {arrangement.gap} PX")
         count = len(arrangement.displays)
-        self.push.configure(text="SENDING…" if self._sending else f"↑  PUSH TO {count} DISPLAYS",
-                            state="disabled" if self._sending or not count else "normal")
+        self.push.configure(text=f"↑  PUSH TO {count} DISPLAYS",
+                            state="normal" if count else "disabled")
         self.assign_count.configure(text=f"{self._count():02d}")
         self.gap_read.configure(text=f"{arrangement.bezel_gap}PX")
         self.bezel_state.configure(text="ON" if arrangement.compensate else "OFF")
@@ -412,7 +428,10 @@ class MosaicPage:
         for child in host.winfo_children():
             child.destroy()
         arrangement = self._arrangement()
-        results = self._last_push[1] if self._last_push and self._last_push[0] == arrangement else {}
+        pushed = self._live_arrangement == arrangement
+        update = self._live_update if pushed else None
+        results = update['results'] if update else {}
+        active = update['active'] if update else ()
         for index, name in enumerate(arrangement.slots):
             if not name:
                 continue
@@ -424,9 +443,16 @@ class MosaicPage:
             top.pack(fill="x")
             tk.Label(top, text=name, bg=self.p.surface, fg=self.p.text1, font=NAV).pack(side="left")
             error = results.get(name)
-            state = ("FAILED" if error else "SENT") if name in results else ("READY" if present else "OFFLINE")
+            if error:
+                state = "FAILED"
+            elif name in active:
+                state = "LIVE"
+            elif pushed and update is None:
+                state = "STARTING"
+            else:
+                state = "READY" if present else "OFFLINE"
             tk.Label(top, text=state, bg=self.p.surface,
-                     fg=self.p.cyan if state in ("READY", "SENT") else self.p.amber, font=DATA).pack(side="right")
+                     fg=self.p.cyan if state in ("READY", "LIVE") else self.p.amber, font=DATA).pack(side="right")
             x0, y0, x1, y1 = arrangement.tile_box(index)
             tk.Label(
                 block,
