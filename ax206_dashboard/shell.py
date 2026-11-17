@@ -963,8 +963,10 @@ class StudioWindow:
         self.p = new
         self.designer_page.p = new
         self.preview_page.p = new
+        self.mosaic_page.p = new
         self._retint(self.root)
         self.designer_page._paint_view_toggles()
+        self.mosaic_page._paint_bezel_toggle()
         self._paint_chrome()
         self.settings_page.apply_palette(new)
         self.sources_page.apply_palette(new)

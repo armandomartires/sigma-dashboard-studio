@@ -202,20 +202,14 @@ class MosaicPage:
         self.open_saved.pack(fill="x", pady=2)
         self.shell._button(tools, "ALL TEMPLATES", self._templates, small=True).pack(fill="x", pady=2)
         self.shell._button(tools, "CUSTOM LAYOUT", self._mark_custom, small=True).pack(fill="x", pady=2)
-        bezel = tk.Frame(card, bg=self.p.surface)
-        bezel.pack(fill="x", padx=12, pady=(4, 0))
-        tk.Checkbutton(
-            bezel,
-            variable=self.compensate,
-            command=self._relayout,
-            bg=self.p.surface,
-            activebackground=self.p.surface,
-            selectcolor=self.p.void,
-            highlightthickness=0,
-        ).pack(side="left")
-        tk.Label(bezel, text="BEZEL COMPENSATION", bg=self.p.surface, fg=self.p.text2, font=DATA).pack(side="left")
-        self.bezel_state = tk.Label(bezel, text="ON", bg=self.p.surface, fg=self.p.text3, font=DATA)
-        self.bezel_state.pack(side="right")
+        self.bezel_toggle = tk.Checkbutton(
+            card, variable=self.compensate, command=self._on_gap,
+            indicatoron=False, bg=self.p.void, selectcolor=self.p.raised,
+            activebackground=self.p.raised, relief="sunken", offrelief="flat",
+            borderwidth=1, highlightthickness=1, highlightcolor=self.p.cyan,
+            padx=8, pady=4, font=DATA, takefocus=True,
+        )
+        self.bezel_toggle.pack(fill="x", padx=12, pady=(4, 0))
         gap_row = tk.Frame(card, bg=self.p.surface)
         gap_row.pack(fill="x", padx=12, pady=4)
         tk.Label(gap_row, text="BEZEL GAP", bg=self.p.surface, fg=self.p.text3, font=DATA).pack(side="left")
@@ -263,7 +257,7 @@ class MosaicPage:
             self._assign_defaults()
         self._relayout()
 
-    def _on_gap(self, value: str) -> None:
+    def _on_gap(self, _value: str = "") -> None:
         if not hasattr(self, "canvas"):
             return
         self.refresh_preview()
@@ -361,11 +355,20 @@ class MosaicPage:
                             state="normal" if count else "disabled")
         self.assign_count.configure(text=f"{self._count():02d}")
         self.gap_read.configure(text=f"{arrangement.bezel_gap}PX")
-        self.bezel_state.configure(text="ON" if arrangement.compensate else "OFF")
+        self._paint_bezel_toggle()
         if self.custom:
             self.custom_mark.pack(side="left", padx=8)
         else:
             self.custom_mark.pack_forget()
+
+    def _paint_bezel_toggle(self) -> None:
+        on = self.compensate.get()
+        self.bezel_toggle.configure(
+            text=f'BEZEL COMPENSATION · {"ON" if on else "OFF"}',
+            fg=self.p.cyan if on else self.p.text3,
+            activeforeground=self.p.cyan if on else self.p.text2,
+            highlightbackground=self.p.cyan if on else self.p.line,
+        )
 
     def set_visible(self, visible: bool) -> None:
         if self._visible == visible:

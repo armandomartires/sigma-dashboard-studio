@@ -81,6 +81,19 @@ def test_mosaic_page_matches_the_mockup_and_assigns_panels(tk_root) -> None:
     page.radios["1x2"].invoke()
     assert "480 × 664" in page.merged.cget("text")
     assert "X 0-479 · Y 344-663" in _texts(host.tiles)
+    page.radios["2x1"].invoke()
+    page.gap_scale.set(102)
+    assert page.bezel_toggle.cget("text").endswith("ON")
+    assert page.bezel_toggle.cget("fg") == page.p.cyan
+    page.bezel_toggle.invoke()
+    assert page.bezel_toggle.cget("text").endswith("OFF")
+    assert page.bezel_toggle.cget("fg") == page.p.text3
+    assert "960 × 320" in page.merged.cget("text")
+    assert "X 480-959 · Y 0-319" in _texts(host.tiles)
+    assert page.gap_scale.get() == 102
+    page.bezel_toggle.invoke()
+    assert "1062 × 320" in page.merged.cget("text")
+    assert "X 582-1061 · Y 0-319" in _texts(host.tiles)
 
 
 def test_saved_mosaic_round_trips_through_the_page(tk_root, tmp_path):
@@ -116,6 +129,7 @@ def test_saved_mosaic_round_trips_through_the_page(tk_root, tmp_path):
     assert page.layout.get() == "2x2"
     assert [slot.get() for slot in page.slots] == ["", "Left", "", "Right"]
     assert page.compensate.get() and page.gap_scale.get() == 90
+    assert page.bezel_toggle.cget("text").endswith("ON")
     assert "1050 × 730" in page.merged.cget("text")
     assert "X 570-1049 · Y 410-729" in _texts(host.tiles)
 
