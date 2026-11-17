@@ -47,6 +47,8 @@ The compound editor has Fit/10–800% zoom, percentage step buttons, Ctrl+wheel 
 
 Named text elements support saved Align/V Align overrides with Inherit in Inspector > Style and compound Edit Contents. Element overrides win over widget settings, then presentation defaults. Styled paired network graphs default IN to the left padded edge and OUT to the right. Units move horizontally with their value group and follow its vertical override unless the unit overrides V Align. These choices persist through defaults, canvases, templates, sessions and saved compound definitions, with Undo/Redo. See docs/widget-styling.md.
 
+Mosaic can save and reopen supported AX206 grid arrangements with ordered tile assignments, empty slots and bezel settings. Its canvas and slice coordinates include the compensated seam gap. See docs/workspace.md.
+
 ## Environment
 
 The only tier is this workstation. Secrets live in a local `.env` (`secrets.conf`).

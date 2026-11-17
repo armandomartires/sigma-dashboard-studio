@@ -21,6 +21,8 @@ def test_snapshot_splits_saved_panels_from_new_ones(tmp_path) -> None:
 
 
 def test_paint_and_mosaic_use_the_saved_names(tmp_path) -> None:
+    from ax206_dashboard.mosaic import MosaicArrangement
+
     desk = DisplayDesk(DisplayStore(tmp_path / "displays.json"), _scan)
     settings = AppSettings(tmp_path / "settings.json")
     painted: list[tuple] = []
@@ -40,6 +42,10 @@ def test_paint_and_mosaic_use_the_saved_names(tmp_path) -> None:
     assert studio.select("Left", True) is None
     assert studio.save_mosaic("DESK-WALL") is None
     assert settings.mosaics[0]["displays"] == ["Right", "Left"]
+    legacy = MosaicArrangement.from_record(settings.mosaics[0])
+    assert legacy.slots == ("Right", "Left")
+    assert legacy.size == (960, 320)
+    assert legacy.tile_box(1) == (480, 0, 960, 320)
     shown: list[tuple[str, bytes]] = []
     studio.show = lambda key, pixels: shown.append((key, pixels))
     assert studio.set_alias("Left", "Desk") is None

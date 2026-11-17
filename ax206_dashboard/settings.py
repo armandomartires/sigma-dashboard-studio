@@ -367,14 +367,12 @@ class AppSettings:
             setattr(self, key, fields[key])
 
     def save_mosaics(self, mosaics: list[dict]) -> str | None:
+        previous = self.mosaics
         self.mosaics = list(mosaics)
-        if self.path is None:
-            return None
-        try:
-            self._write()
-        except OSError as exc:
-            return f"Could not save settings: {exc}"
-        return None
+        error = self._persist()
+        if error is not None:
+            self.mosaics = previous
+        return error
 
     def _persist(self) -> str | None:
         if self.path is None:

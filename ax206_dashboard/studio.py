@@ -8,6 +8,7 @@ from typing import Callable
 
 from ax206_dashboard.catalog import DisplayDesk
 from ax206_dashboard.log import LEVELS
+from ax206_dashboard.mosaic import MosaicArrangement
 from ax206_dashboard.panels import suggested_name
 from ax206_dashboard.present import dashboard_frame, present_frame
 from ax206_dashboard.settings import AppSettings, GENERAL_DEFAULTS
@@ -116,24 +117,29 @@ class Studio:
             return f"Could not save displays: {exc}"
         return None
 
-    def save_mosaic(self, name: str, layout: str | None = None, canvas: str | None = None) -> str | None:
+    def save_mosaic(
+        self, name: str, layout: str | None = None, canvas: str | None = None,
+        *, arrangement: MosaicArrangement | None = None,
+    ) -> str | None:
         name = name.strip()
         if not name:
             return "Enter a mosaic name."
-        chosen = [
-            item.name
-            for item in self.desk.store.displays
-            if item.name in self.selected
-        ]
+        saved_names = [item.name for item in self.desk.store.displays]
+        chosen = arrangement.displays if arrangement else [name for name in saved_names if name in self.selected]
         if len(chosen) < 2:
             return "Select 2 or more displays."
-        width = 480 * len(chosen)
-        record = {
-            "name": name,
-            "layout": layout or f"{len(chosen)} × 1",
-            "canvas": canvas or f"{width} × 320 PX",
-            "displays": chosen,
-        }
+        if arrangement:
+            if missing := next((name for name in chosen if name not in saved_names), None):
+                return f"{missing} is no longer a saved display."
+            record = arrangement.record(name)
+        else:
+            width = 480 * len(chosen)
+            record = {
+                "name": name,
+                "layout": layout or f"{len(chosen)} × 1",
+                "canvas": canvas or f"{width} × 320 PX",
+                "displays": chosen,
+            }
         kept = [item for item in self.settings.mosaics if item.get("name") != name]
         kept.append(record)
         return self.settings.save_mosaics(kept)

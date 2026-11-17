@@ -68,6 +68,25 @@ Arrow keys move the selection one canvas pixel; Shift+Arrow moves ten. These exa
 
 Arranging widgets does not change a running display until the next Push.
 
+## Mosaic arrangements
+
+Mosaic is currently hidden in normal Studio navigation. The Mosaic page can
+save and reopen side-by-side, stacked, quad and strip arrangements. **Open
+Saved Mosaic** restores the grid, row-major tile assignments, empty slots and
+bezel settings. An unavailable panel keeps its slot. Assigning a display to
+another slot moves it there. Mosaic assignments are independent of selection
+on the Displays page.
+
+Each tile covers 480 × 320 pixels. With bezel compensation on, the chosen
+gap adds logical canvas pixels between neighboring tiles. For example, a
+side-by-side pair with a 24 PX gap has a 984 × 320 canvas, with the right tile
+starting at X 504. Turning compensation off removes the gap while remembering
+its configured size.
+
+Older records with a supported grid open in their saved display order with
+compensation off. The canvas still shows example artwork, and **Push Test
+Color** sends solid colors to the assigned panels.
+
 System Monitor in the Designer widget list includes **NET IN / OUT · SPARKLINE**. It combines inbound/outbound traffic with distinct labelled lines on one shared MB/s scale. Canvas saves and session restoration retain both source bindings.
 
 System Monitor also offers **NETWORK INTERFACES** and one **interface-name IP** TEXT widget per discovered network interface. The full list shows names, state and IPv4/IPv6 addresses; an individual widget follows the selected adapter through IP changes using its stable ID. Network text wraps and fits its widget. The Data sources inspector provides a read-only scrollable address view.

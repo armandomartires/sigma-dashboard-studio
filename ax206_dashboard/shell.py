@@ -738,13 +738,23 @@ class StudioWindow:
     def _push_preview(self) -> None:
         self._push_design(self.preview_name.get())
 
-    def _push_mosaic(self) -> None:
+    def _push_mosaic(self, names: tuple[str, ...]) -> list[str]:
         log.debug("push mosaic")
-        error = ""
-        for item in self._data["displays"]:
-            if item["selected"] and item["present"]:
-                error = self.studio.paint_display(item["name"], item["color"] or self.color) or error
-        self._act(error or None)
+        displays = {item["name"]: item for item in self._data["displays"]}
+        pushed = []
+        errors = []
+        for name in names:
+            item = displays.get(name)
+            if not item or not item["present"]:
+                errors.append(f"{name} is not attached.")
+                continue
+            error = self.studio.paint_display(name, item["color"] or self.color)
+            if error:
+                errors.append(error)
+            else:
+                pushed.append(name)
+        self._act(" ".join(errors) or None)
+        return pushed
 
     def _save_mosaic(self) -> None:
         log.debug("save mosaic %s", self.mosaic_name.get())

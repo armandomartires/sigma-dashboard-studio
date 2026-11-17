@@ -8,19 +8,12 @@ from __future__ import annotations
 import tkinter as tk
 
 from ax206_dashboard.dashboard_art import paint_mosaic
+from ax206_dashboard.mosaic import DEFAULT_BEZEL, LAYOUTS, MAX_BEZEL, MosaicArrangement
+from ax206_dashboard.present import PHYSICAL_HEIGHT, PHYSICAL_WIDTH
 from ax206_dashboard.theme import register_brand_fonts
 
 DATA = ("Share Tech Mono", 9)
 NAV = ("Rajdhani", 11, "bold")
-
-# key, title, detail, columns, rows, pixel width, pixel height
-LAYOUTS = (
-    ("2x1", "2 × 1", "SIDE BY SIDE", 2, 1, 960, 320),
-    ("1x2", "1 × 2", "STACKED", 1, 2, 480, 640),
-    ("2x2", "2 × 2", "QUAD", 2, 2, 960, 640),
-    ("3x1", "3 × 1", "STRIP", 3, 1, 1440, 320),
-)
-
 
 class MosaicPage:
     def __init__(self, parent: tk.Frame, shell) -> None:
@@ -35,6 +28,7 @@ class MosaicPage:
         self._displays: list[dict] = []
         self._pushed: dict[str, int] = {}
         self._filling = False
+        self._auto_assign = True
         self._ensure_slots()
 
         page = parent
@@ -97,7 +91,7 @@ class MosaicPage:
         self.canvas.pack(padx=12, pady=4)
         tk.Label(
             centre,
-            text="EACH TILE RECEIVES ITS OWN 480 × 320 SLICE · FRAMES SENT IN SYNC · TARGET 10 FPS",
+            text="EACH TILE MAPS TO A 480 × 320 SLICE",
             bg=self.p.surface,
             fg=self.p.text3,
             font=DATA,
@@ -132,19 +126,51 @@ class MosaicPage:
 
     def fill(self, data: dict) -> None:
         self._displays = list(data.get("displays") or [])
-        names = [item["name"] for item in self._displays]
-        self._filling = True
-        need = self._count()
+        self.saved_menu.delete(0, "end")
+        for record in data.get("mosaics", []):
+            name = record.get("name")
+            if not isinstance(name, str) or not name:
+                continue
+            try:
+                arrangement = MosaicArrangement.from_record(record)
+            except ValueError:
+                continue
+            self.saved_menu.add_command(label=name, command=lambda n=name, a=arrangement: self._open(n, a))
+        self.open_saved.configure(state="disabled" if self.saved_menu.index("end") is None else "normal")
         self._ensure_slots()
-        for var in self.slots[:need]:
-            if var.get() not in names:
+        if self._auto_assign:
+            self._assign_defaults()
+        self._relayout()
+
+    def _assign_defaults(self) -> None:
+        self._filling = True
+        names = [item["name"] for item in self._displays]
+        slots = self.slots[:self._count()]
+        taken = set()
+        for var in slots:
+            name = var.get()
+            if name in names and name not in taken:
+                taken.add(name)
+            else:
                 var.set("")
-        taken = {var.get() for var in self.slots[:need] if var.get()}
-        free = [name for name in names if name not in taken]
-        for var in self.slots[:need]:
-            if not var.get() and free:
-                var.set(free.pop(0))
+        free = iter(name for name in names if name not in taken)
+        for var in slots:
+            if not var.get():
+                var.set(next(free, ""))
         self._filling = False
+
+    def _open(self, name: str, arrangement: MosaicArrangement) -> None:
+        self._auto_assign = False
+        self.layout.set(arrangement.layout)
+        self.custom = False
+        self.compensate.set(arrangement.compensate)
+        self._ensure_slots()
+        self._filling = True
+        for index, var in enumerate(self.slots):
+            var.set(arrangement.slots[index] if index < len(arrangement.slots) else "")
+        self._filling = False
+        self.gap_scale.set(arrangement.bezel_gap)
+        self._set_name(name)
         self._relayout()
 
     def _build_arrangement(self, parent: tk.Frame) -> None:
@@ -155,12 +181,12 @@ class MosaicPage:
         tk.Label(head, text="ARRANGEMENT", bg=self.p.surface, fg=self.p.text1, font=NAV).pack(side="left")
         tk.Label(head, text="GRID", bg=self.p.surface, fg=self.p.text3, font=DATA).pack(side="right")
         self.radios = {}
-        for key, title, detail, _cols, _rows, width, height in LAYOUTS:
+        for key, (cols, rows, detail) in LAYOUTS.items():
             row = tk.Frame(card, bg=self.p.surface)
             row.pack(fill="x", padx=12, pady=2)
             button = tk.Radiobutton(
                 row,
-                text=f"{title}   {detail}",
+                text=f"{cols} × {rows}   {detail}",
                 variable=self.layout,
                 value=key,
                 command=self._on_layout,
@@ -174,10 +200,14 @@ class MosaicPage:
                 anchor="w",
             )
             button.pack(side="left")
-            tk.Label(row, text=f"{width} × {height}", bg=self.p.surface, fg=self.p.text3, font=DATA).pack(side="right")
+            tk.Label(row, text=f"{cols * PHYSICAL_WIDTH} × {rows * PHYSICAL_HEIGHT}", bg=self.p.surface, fg=self.p.text3, font=DATA).pack(side="right")
             self.radios[key] = button
         tools = tk.Frame(card, bg=self.p.surface)
         tools.pack(fill="x", padx=12, pady=8)
+        self.open_saved = tk.Menubutton(tools, text="OPEN SAVED MOSAIC", bg=self.p.raised, fg=self.p.text1, font=DATA, state="disabled")
+        self.saved_menu = tk.Menu(self.open_saved, tearoff=False)
+        self.open_saved.configure(menu=self.saved_menu)
+        self.open_saved.pack(fill="x", pady=2)
         self.shell._button(tools, "ALL TEMPLATES", self._templates, small=True).pack(fill="x", pady=2)
         self.shell._button(tools, "CUSTOM LAYOUT", self._mark_custom, small=True).pack(fill="x", pady=2)
         bezel = tk.Frame(card, bg=self.p.surface)
@@ -202,7 +232,7 @@ class MosaicPage:
         self.gap_scale = tk.Scale(
             card,
             from_=0,
-            to=48,
+            to=MAX_BEZEL,
             orient="horizontal",
             showvalue=0,
             bg=self.p.surface,
@@ -211,7 +241,7 @@ class MosaicPage:
             highlightthickness=0,
             command=self._on_gap,
         )
-        self.gap_scale.set(24)
+        self.gap_scale.set(DEFAULT_BEZEL)
         self.gap_scale.pack(fill="x", padx=12)
         tk.Label(
             card,
@@ -236,6 +266,9 @@ class MosaicPage:
 
     def _on_layout(self) -> None:
         self.custom = False
+        self._ensure_slots()
+        if self._auto_assign:
+            self._assign_defaults()
         self._relayout()
 
     def _on_gap(self, value: str) -> None:
@@ -247,45 +280,38 @@ class MosaicPage:
         self._update_labels()
 
     def _templates(self) -> None:
-        self.custom = False
         self.layout.set("2x1")
         self.compensate.set(True)
-        self.bezel_state.configure(text="ON")
-        self.gap_scale.set(24)
-        self._relayout()
+        self.gap_scale.set(DEFAULT_BEZEL)
+        self._on_layout()
 
     def _mark_custom(self) -> None:
         self.custom = True
         self._update_labels()
 
     def _cancel(self) -> None:
+        self._auto_assign = True
+        self._filling = True
+        for var in self.slots:
+            var.set("")
+        self._filling = False
+        self._set_name("DESK-WALL")
+        self._templates()
+
+    def _set_name(self, name: str) -> None:
         entry = self.shell.mosaic_name
         entry.delete(0, "end")
-        entry.insert(0, "DESK-WALL")
-        self.canvas_name.configure(text="DESK-WALL")
-        self._templates()
+        entry.insert(0, name)
+        self.canvas_name.configure(text=name)
 
     def _save(self) -> None:
         name = self.shell.mosaic_name.get()
-        spec = self._spec()
-        layout = f"{spec[1]}"
-        canvas = f"{spec[5]} × {spec[6]} PX"
-        studio = getattr(self.shell, "studio", None)
-        if studio is None:
-            self.shell.saved = (name, layout, canvas)
-            return
-        chosen = set(self._assigned())
-        for item in studio.snapshot()["displays"]:
-            studio.select(item["name"], item["name"] in chosen)
-        self.shell._act(studio.save_mosaic(name, layout=layout, canvas=canvas))
+        error = self.shell.studio.save_mosaic(name, arrangement=self._arrangement())
+        self.shell._act(error, "Mosaic saved.")
 
     def _push(self) -> None:
-        if hasattr(self.shell, "_push_mosaic"):
-            self.shell._push_mosaic()
-        for name in self._assigned():
-            item = self._find(name)
-            if item and item.get("present"):
-                self._pushed[name] = 100
+        names = self._arrangement().displays
+        self._pushed = dict.fromkeys(self.shell._push_mosaic(names), 100)
         self._draw_slices()
 
     def _relayout(self) -> None:
@@ -296,54 +322,49 @@ class MosaicPage:
         self._update_labels()
 
     def _update_labels(self) -> None:
-        spec = self._spec()
-        gap = int(self.gap_scale.get()) if self.compensate.get() else 0
-        self.merged.configure(text=f"{spec[5]} × {spec[6]} PX · {spec[1]} TILES · BEZEL {gap} PX")
-        self.push.configure(text=f"↑  PUSH TO {len(self._assigned())} DISPLAYS")
+        arrangement = self._arrangement()
+        width, height = arrangement.size
+        cols, rows = arrangement.grid
+        self.merged.configure(text=f"{width} × {height} PX · {cols} × {rows} TILES · BEZEL {arrangement.gap} PX")
+        self.push.configure(text=f"↑  PUSH TEST COLOR TO {len(arrangement.displays)} DISPLAYS")
         self.assign_count.configure(text=f"{self._count():02d}")
+        self.gap_read.configure(text=f"{arrangement.bezel_gap}PX")
+        self.bezel_state.configure(text="ON" if arrangement.compensate else "OFF")
         if self.custom:
             self.custom_mark.pack(side="left", padx=8)
         else:
             self.custom_mark.pack_forget()
-        if self.compensate.get() and spec[3] > 1:
+        if arrangement.gap and cols > 1:
             self.seam.pack(side="left", padx=8)
         else:
             self.seam.pack_forget()
 
     def _paint(self) -> None:
-        spec = self._spec()
-        cols, rows = spec[3], spec[4]
-        gap = int(float(self.gap_scale.get())) if self.compensate.get() else 0
-        avail_w, avail_h = 620, 280
-        tile_w = (avail_w - gap * max(cols - 1, 0)) / cols
-        tile_h = tile_w * 320 / 480
-        used_h = rows * tile_h + gap * max(rows - 1, 0)
-        if used_h > avail_h:
-            tile_h = (avail_h - gap * max(rows - 1, 0)) / rows
-            tile_w = tile_h * 480 / 320
-        tile_w, tile_h = int(tile_w), int(tile_h)
-        board_w = cols * tile_w + gap * max(cols - 1, 0) + 16
-        board_h = rows * tile_h + gap * max(rows - 1, 0) + 16
+        arrangement = self._arrangement()
+        cols, rows = arrangement.grid
+        width, height = arrangement.size
+        scale = min(620 / width, 280 / height)
+        board_w = round(width * scale) + 16
+        board_h = round(height * scale) + 16
         self.canvas.configure(width=max(board_w, 200), height=max(board_h, 120))
         paint_mosaic(
             self.canvas,
             8,
             8,
-            tile_w,
-            tile_h,
-            gap,
+            PHYSICAL_WIDTH * scale,
+            PHYSICAL_HEIGHT * scale,
+            arrangement.gap * scale,
             columns=cols,
             rows=rows,
             backlight=80,
         )
-        self.scale_label.configure(text=f"SCALE {round(100 * tile_w / 480)}%")
+        self.scale_label.configure(text=f"SCALE {round(100 * scale)}%")
 
     def _draw_assign(self) -> None:
         self._filling = True
         for child in self.assign_body.winfo_children():
             child.destroy()
-        spec = self._spec()
-        cols = spec[3]
+        cols, _ = LAYOUTS[self.layout.get()][:2]
         names = [""] + [item["name"] for item in self._displays]
         for index in range(self._count()):
             row_n = index // cols + 1
@@ -353,28 +374,23 @@ class MosaicPage:
                 caption += "  ·  ORIGIN"
             tk.Label(self.assign_body, text=caption, bg=self.p.surface, fg=self.p.text3, font=DATA).pack(anchor="w", pady=(6, 0))
             chosen = self.slots[index].get()
-            menu = tk.OptionMenu(self.assign_body, self.slots[index], *names)
+            choices = names if chosen in names else [*names, chosen]
+            menu = tk.OptionMenu(self.assign_body, self.slots[index], *choices)
             menu.configure(bg=self.p.raised, fg=self.p.text1, highlightthickness=0, font=DATA)
             menu.pack(fill="x", pady=(2, 0))
-            if chosen in names:
-                self.slots[index].set(chosen)
-            self._refill(menu, self.slots[index], names)
+            self._refill(menu, self.slots[index], choices)
         self._filling = False
 
     def _draw_slices(self) -> None:
         host = self.shell.tiles
         for child in host.winfo_children():
             child.destroy()
-        spec = self._spec()
-        cols = spec[3]
-        for index in range(self._count()):
-            name = self.slots[index].get()
+        arrangement = self._arrangement()
+        for index, name in enumerate(arrangement.slots):
             if not name:
                 continue
             item = self._find(name)
             present = bool(item and item.get("present"))
-            row_n = index // cols
-            col_n = index % cols
             block = tk.Frame(host, bg=self.p.surface)
             block.pack(fill="x", pady=6)
             top = tk.Frame(block, bg=self.p.surface)
@@ -382,11 +398,10 @@ class MosaicPage:
             tk.Label(top, text=name, bg=self.p.surface, fg=self.p.text1, font=NAV).pack(side="left")
             state = "READY" if present else "OFFLINE"
             tk.Label(top, text=state, bg=self.p.surface, fg=self.p.cyan if present else self.p.amber, font=DATA).pack(side="right")
-            x0, x1 = col_n * 480, col_n * 480 + 479
-            y0, y1 = row_n * 320, row_n * 320 + 319
+            x0, y0, x1, y1 = arrangement.tile_box(index)
             tk.Label(
                 block,
-                text=f"X {x0}-{x1} · Y {y0}-{y1}",
+                text=f"X {x0}-{x1 - 1} · Y {y0}-{y1 - 1}",
                 bg=self.p.surface,
                 fg=self.p.text3,
                 font=DATA,
@@ -402,33 +417,32 @@ class MosaicPage:
     def _ensure_slots(self) -> None:
         while len(self.slots) < self._count():
             var = tk.StringVar()
-            var.trace_add("write", self._on_slot)
+            var.trace_add("write", lambda *_args, slot=var: self._on_slot(slot))
             self.slots.append(var)
 
-    def _on_slot(self, *_args) -> None:
+    def _on_slot(self, slot: tk.StringVar) -> None:
         if self._filling:
             return
+        self._auto_assign = False
+        name = slot.get()
+        self._filling = True
+        if name:
+            for other in self.slots:
+                if other is not slot and other.get() == name:
+                    other.set("")
+        self._filling = False
         self._draw_slices()
         self._update_labels()
 
     def _count(self) -> int:
-        spec = self._spec()
-        return spec[3] * spec[4]
+        cols, rows, _ = LAYOUTS[self.layout.get()]
+        return cols * rows
 
-    def _spec(self) -> tuple:
-        key = self.layout.get()
-        for item in LAYOUTS:
-            if item[0] == key:
-                return item
-        return LAYOUTS[0]
-
-    def _assigned(self) -> list[str]:
-        names = []
-        for var in self.slots[: self._count()]:
-            name = var.get()
-            if name and name not in names:
-                names.append(name)
-        return names
+    def _arrangement(self) -> MosaicArrangement:
+        return MosaicArrangement(
+            self.layout.get(), tuple(var.get() for var in self.slots[:self._count()]),
+            self.compensate.get(), int(self.gap_scale.get()),
+        )
 
     def _find(self, name: str) -> dict | None:
         for item in self._displays:
