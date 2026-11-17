@@ -747,11 +747,13 @@ class StudioWindow:
     def _push_preview(self) -> None:
         self._push_design(self.preview_name.get())
 
-    def _push_mosaic(self, arrangement, revision) -> str | None:
+    def _push_mosaic(self, arrangement, revision, *, widgets=None, excluded=()) -> str | None:
         names = arrangement.displays
         panels = {panel.name: asdict(panel) for panel in self.studio.desk.store.displays if panel.name in names}
+        if widgets is None:
+            widgets = self.designer_page.widgets
         try:
-            self.live_dashboards.start_mosaic(arrangement, self.designer_page.widgets, panels, revision)
+            self.live_dashboards.start_mosaic(arrangement, widgets, panels, revision, excluded=excluded)
         except Exception as exc:
             self.status.configure(text=f"Mosaic could not start: {exc}")
             return str(exc) or type(exc).__name__

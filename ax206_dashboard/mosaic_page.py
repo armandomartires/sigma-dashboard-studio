@@ -25,6 +25,7 @@ class MosaicPage:
         self._displays: list[dict] = []
         self._revision = 0
         self._live_arrangement = None
+        self._live_name = None
         self._live_update = None
         self._visible = False
         self._preview_size = None
@@ -300,18 +301,33 @@ class MosaicPage:
         self.shell._act(error, "Mosaic saved.")
 
     def _push(self) -> None:
-        arrangement = self._arrangement()
+        self._start_mosaic(self._arrangement())
+
+    def _start_mosaic(self, arrangement, *, widgets=None, excluded=()) -> None:
         if not arrangement.displays:
             return
         revision = self._revision + 1
-        error = self.shell._push_mosaic(arrangement, revision)
+        error = self.shell._push_mosaic(arrangement, revision, widgets=widgets, excluded=excluded)
         if error:
             return
         self._revision = revision
         self._live_arrangement = arrangement
+        self._live_name = self.shell.mosaic_name.get()
         self._live_update = None
         self.live_status.configure(text="STARTING")
         self._draw_slices()
+
+    def session_state(self, active):
+        if active is not None and self._live_arrangement is not None:
+            return {'arrangement': self._live_arrangement.record(self._live_name), 'active': active}
+        return {'arrangement': self._arrangement().record(self.shell.mosaic_name.get()), 'active': None}
+
+    def restore_session(self, mosaic):
+        record = mosaic['arrangement']
+        arrangement = MosaicArrangement.from_record(record)
+        self._open(record['name'], arrangement)
+        if mosaic['active'] is not None:
+            self._start_mosaic(arrangement, **mosaic['active'])
 
     def apply_live_update(self, update):
         if (self._live_arrangement is None or update['revision'] != self._revision
@@ -324,6 +340,7 @@ class MosaicPage:
 
     def stop_updates(self):
         self._live_arrangement = self._live_update = None
+        self._live_name = None
         self.live_status.configure(text="STOPPED")
         self._draw_slices()
 

@@ -118,11 +118,20 @@ class DesktopRuntime:
         for name, target in self.window.live_dashboards.targets.items():
             widgets = target if isinstance(target, list) else target.widgets
             active[name] = clean_widgets(widgets)
-        return {'version': 1, 'widgets': clean_widgets(page.widgets), 'selected': page.selected,
+        document = {'version': 1, 'widgets': clean_widgets(page.widgets), 'selected': page.selected,
                 'zoom': page.zoom, 'target': self.window.target_name.get(),
                 'preview': self.window.preview_name.get(), 'page': self.window._page, 'active': active,
                 'workspace_mode': getattr(self.window, 'workspace_mode', 'edit'),
                 'canvas': page.session_canvas_ref() if hasattr(page, 'session_canvas_ref') else None}
+        mosaic_page = getattr(self.window, 'mosaic_page', None)
+        if mosaic_page is not None:
+            mosaic_session = getattr(self.window.live_dashboards, 'mosaic_session', None)
+            mosaic_active = mosaic_session() if mosaic_session else None
+            if mosaic_active is not None:
+                mosaic_active = {'widgets': clean_widgets(mosaic_active['widgets']),
+                                 'excluded': list(mosaic_active['excluded'])}
+            document['mosaic'] = mosaic_page.session_state(mosaic_active)
+        return document
 
     def restore(self):
         document = self.store.load()
@@ -151,12 +160,18 @@ class DesktopRuntime:
         for name, widgets in document['active'].items():
             if name in saved:
                 self.window.live_dashboards.start(name, widgets)
+        if document.get('mosaic') is not None:
+            self.window.mosaic_page.restore_session(document['mosaic'])
 
     @staticmethod
     def signature(document):
         document = json.loads(json.dumps(document))
         from ax206_dashboard.compound import layout_copy
-        for widgets in [document['widgets'], *document['active'].values()]:
+        layouts = [document['widgets'], *document['active'].values()]
+        mosaic = document.get('mosaic')
+        if mosaic and mosaic['active'] is not None:
+            layouts.append(mosaic['active']['widgets'])
+        for widgets in layouts:
             widgets[:] = layout_copy(widgets, signature=True)
         return json.dumps(document, sort_keys=True)
 

@@ -10,6 +10,7 @@ from ax206_dashboard.plugins import KINDS
 from ax206_dashboard.widget_style import clean_style
 from ax206_dashboard.compound_preferences import valid_editor_id
 from ax206_dashboard.compound import MAX_DEPTH, MAX_CHILDREN, MAX_NODES
+from ax206_dashboard.mosaic import MosaicArrangement
 
 
 def clean_widgets(raw, *, _children=False, _depth=0, _budget=None):
@@ -116,6 +117,26 @@ class SessionStore:
         if not isinstance(active, dict) or len(active) > 32:
             raise ValueError('Invalid saved dashboard targets.')
         raw['active'] = {str(name): clean_widgets(widgets) for name, widgets in active.items()}
+        mosaic = raw.get('mosaic')
+        if mosaic is not None:
+            if not isinstance(mosaic, dict) or not isinstance(mosaic.get('arrangement'), dict):
+                raise ValueError('Invalid saved Mosaic session.')
+            record = mosaic['arrangement']
+            name = record.get('name')
+            if not isinstance(name, str):
+                raise ValueError('Invalid saved Mosaic name.')
+            arrangement = MosaicArrangement.from_record(record)
+            mosaic_active = mosaic.get('active')
+            if mosaic_active is not None:
+                if not isinstance(mosaic_active, dict):
+                    raise ValueError('Invalid saved Mosaic stream.')
+                excluded = mosaic_active.get('excluded', [])
+                if (not isinstance(excluded, list) or len(excluded) > len(arrangement.displays)
+                        or any(not isinstance(panel, str) or panel not in arrangement.displays for panel in excluded)):
+                    raise ValueError('Invalid saved Mosaic panel exclusions.')
+                mosaic_active = {'widgets': clean_widgets(mosaic_active.get('widgets')),
+                                 'excluded': sorted(set(excluded))}
+            raw['mosaic'] = {'arrangement': arrangement.record(name), 'active': mosaic_active}
         if raw.get('zoom') not in (100, 125, 150, 200):
             raise ValueError('Invalid saved zoom.')
         if raw.get('workspace_mode', 'edit') not in ('edit', 'preview'):

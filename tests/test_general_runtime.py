@@ -163,6 +163,62 @@ def test_restore_disabled_starts_fresh_and_does_not_push_saved_panels(tmp_path):
     restarted.close()
 
 
+@pytest.mark.parametrize('restart_mode', ['live', 'stopped', 'disabled', 'designer-handoff'])
+def test_studio_restart_restores_calibrated_mosaic_and_pushed_widgets(tk_root, tmp_path, monkeypatch, restart_mode):
+    from ax206_dashboard.mosaic import MosaicArrangement
+    from ax206_dashboard.shell import StudioWindow
+    from tests.test_workspace import make_window
+
+    monkeypatch.setattr(StudioWindow, '_tick_live', lambda self: None)
+    arrangement = MosaicArrangement('2x1', ('Left', 'Right'), bezel_gap=102)
+    window = make_window(tk_root, tmp_path)
+    runtime = DesktopRuntime(window, startup=Startup(), tray_factory=Tray)
+    runtime.start()
+    try:
+        window.show('mosaic')
+        window.mosaic_page._open('Desk AX206 calibrated', arrangement)
+        window.designer_page.widgets[0]['label'] = 'LAST PUSHED LAYOUT'
+        window.mosaic_page.push.invoke()
+        window.designer_page.widgets[0]['label'] = 'NEWER UNPUSHED DRAFT'
+        if restart_mode == 'stopped':
+            window.mosaic_page.stop.invoke()
+        elif restart_mode == 'designer-handoff':
+            window._push_design('Right')
+        elif restart_mode == 'live':
+            window.mosaic_page.gap_scale.set(24)
+        runtime.save()
+        saved = runtime.store.load()
+        if restart_mode == 'disabled':
+            window.studio.settings.set_general(restore_dashboards=False)
+        else:
+            assert saved['mosaic']['arrangement']['bezel_gap'] == 102
+    finally:
+        runtime.close()
+        window._close_engine()
+
+    restored = make_window(tk_root, tmp_path)
+    restarted = DesktopRuntime(restored, startup=Startup(), tray_factory=Tray)
+    restarted.start()
+    try:
+        active = restored.live_dashboards.mosaic_session()
+        if restart_mode == 'disabled':
+            assert restored.mosaic_name.get() == 'DESK-WALL'
+            assert active is None
+        else:
+            assert restored.mosaic_name.get() == 'Desk AX206 calibrated'
+            assert restored.mosaic_page._arrangement() == arrangement
+            assert restored.designer_page.widgets[0]['label'] == 'NEWER UNPUSHED DRAFT'
+            if restart_mode == 'stopped':
+                assert active is None
+            else:
+                assert active['widgets'][0]['label'] == 'LAST PUSHED LAYOUT'
+                assert active['excluded'] == (['Right'] if restart_mode == 'designer-handoff' else [])
+                assert set(restored.live_dashboards.targets) == ({'Right'} if restart_mode == 'designer-handoff' else set())
+    finally:
+        restarted.close()
+        restored._close_engine()
+
+
 def test_library_switch_writes_current_layout_without_moving_old_files(tmp_path):
     window, _ = host(tmp_path)
     changes = []

@@ -26,7 +26,7 @@ def _host(root):
         def show(self, page: str) -> None:
             self.shown = page
 
-        def _push_mosaic(self, arrangement, revision):
+        def _push_mosaic(self, arrangement, revision, *, widgets=None, excluded=()):
             self.pushed = arrangement.displays, revision
 
         def _stop_live(self):
@@ -174,6 +174,7 @@ def test_studio_mosaic_push_uses_current_widgets_and_actual_results(tk_root, tmp
     from tests.test_workspace import make_window
 
     window = make_window(tk_root, tmp_path)
+    window.live_dashboards.clock = lambda: 0
     page = window.mosaic_page
     writes = []
     seen = []
@@ -197,7 +198,7 @@ def test_studio_mosaic_push_uses_current_widgets_and_actual_results(tk_root, tmp
         assert page.live_status.cget("text") == "STARTING"
         end = time.monotonic() + 5
         while page._live_update is None and time.monotonic() < end:
-            tk_root.update()
+            window._poll_live()
             time.sleep(.01)
         assert seen == [("Unsaved designer edit", 984, 320)]
         assert [key for key, _ in writes] == ["left", "right"]

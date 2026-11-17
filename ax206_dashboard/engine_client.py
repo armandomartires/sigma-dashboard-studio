@@ -283,17 +283,26 @@ class EngineClient:
     def show(self, key, pixels):
         self.request('show', key=key, pixels=base64.b64encode(pixels).decode('ascii'))
 
-    def start_mosaic(self, arrangement, widgets, panels, revision):
+    def start_mosaic(self, arrangement, widgets, panels, revision, excluded=()):
         command = {'op': 'mosaic', 'arrangement': arrangement.record(''), 'widgets': deepcopy(widgets),
-                   'panels': deepcopy(panels), 'revision': revision, 'excluded': []}
+                   'panels': deepcopy(panels), 'revision': revision, 'excluded': sorted(excluded)}
         if self.process.poll() is None:
             self._write(command)
         # A later engine restart must not revive replaced Designer streams.
         for name in arrangement.displays:
-            if name in panels and panels[name]['orientation'] in LANDSCAPE_ORIENTATIONS:
+            if name not in excluded and name in panels and panels[name]['orientation'] in LANDSCAPE_ORIENTATIONS:
                 self.targets.pop(name, None)
         self._mosaic = command
         self.mosaic_update = None
+
+    def mosaic_session(self):
+        mosaic = self._mosaic
+        if mosaic is None:
+            return None
+        if not any(name not in mosaic['excluded'] and panel['orientation'] in LANDSCAPE_ORIENTATIONS
+                   for name, panel in mosaic['panels'].items()):
+            return None
+        return {'widgets': mosaic['widgets'], 'excluded': mosaic['excluded']}
 
     def _accept_mosaic(self, event):
         mosaic = self._mosaic

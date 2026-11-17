@@ -7,7 +7,7 @@ These settings apply in the normal `python -m ax206_dashboard ui` desktop entry 
 | Start with the operating system | Adds/removes this installation's value under the current user's Windows Run key. Starts at sign-in without a terminal window. No administrator access or scheduled task is needed. |
 | Start minimized to tray | Hides the window on the next launch, after creating a working tray icon. A tray failure leaves the window visible. |
 | Keep running in tray when the window closes | The window close button hides Studio; sampling, panel updates and the engine continue. With this off, closing quits. |
-| Restore last dashboards on start | Restores the editable widgets, selection, zoom, page, workspace mode, display choices and each saved panel's last pushed layout. With this off, starts with the default editor and no resumed panel streams. |
+| Restore last dashboards on start | Restores the editable widgets, selection, zoom, page, workspace mode, display choices and pushed layouts. This includes the Mosaic arrangement, its bezel settings and any active Mosaic stream. With this off, Studio starts with the default editor and no resumed streams. |
 | Update channel / automatic downloads | Disabled and marked unavailable. This checkout has no release feed, package verification or installer; saved legacy preferences do not cause downloads. |
 | Library folder | Switches installed-plugin discovery immediately. New installations use its `plugins` directory. Current editor and pushed layouts are saved in its `layouts/last-session.json`. Files in the previous library remain there. |
 

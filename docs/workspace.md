@@ -101,8 +101,15 @@ finish. A Designer Push takes back its selected panel. Other panels keep
 refreshing. **Stop Updates** stops Mosaic and Designer streams, leaving the
 last frame visible. An active USB write can finish.
 
-Restarting the engine resumes the active Mosaic. After quitting and reopening
-Studio, use **Push** to start Mosaic again.
+Restarting the engine resumes the active Mosaic. With **Restore last
+dashboards** on, reopening Studio restores the Mosaic arrangement and resumes
+its last pushed Designer layout with fresh readings. It restores the pushed
+tile assignments and bezel settings while Mosaic is active. The Designer draft
+is saved independently. A tile reclaimed by Designer or stopped by a failure
+stays out of the resumed Mosaic until the next Push. If you stop updates before
+quitting, Studio remembers the arrangement and opens with Mosaic stopped.
+Sessions saved before Mosaic restore was added need one Mosaic Push to
+record an active stream.
 
 System Monitor in the Designer widget list includes **NET IN / OUT · SPARKLINE**. It combines inbound/outbound traffic with distinct labelled lines on one shared MB/s scale. Canvas saves and session restoration retain both source bindings.
 

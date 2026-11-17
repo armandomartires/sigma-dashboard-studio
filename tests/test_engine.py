@@ -79,6 +79,11 @@ def test_real_engine_replays_live_mosaic_and_keeps_unrelated_refreshes():
         client.restart()
         assert next_mosaic(second)['active'] == ['Left']
         assert _frame(client)[0] == 'Other'
+        client.start_mosaic(MosaicArrangement('2x1', ('Left', 'Other'), bezel_gap=102), default_widgets(),
+                            {'Left': asdict(left), 'Other': asdict(other)}, revision=2, excluded=('Other',))
+        assert set(client.targets) == {'Other'}
+        assert next_mosaic()['active'] == ['Left']
+        assert client.mosaic_session()['excluded'] == ['Other']
         client.stop()
         client.restart()
         assert client.mosaic_update is None

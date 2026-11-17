@@ -82,6 +82,12 @@ class LiveDashboards:
         self._mosaic = mosaic
         self.mosaic_update = None
 
+    def mosaic_session(self):
+        mosaic = self._mosaic
+        if mosaic is None or not mosaic.names():
+            return None
+        return {'widgets': mosaic.widgets, 'excluded': sorted(mosaic.excluded)}
+
     def _cancel_mosaic(self):
         if self._mosaic is not None:
             self._mosaic.cancelled.set()
