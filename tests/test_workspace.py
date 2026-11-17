@@ -27,11 +27,11 @@ def test_workspace_switch_keeps_design_target_zoom_and_blocks_editing(tk_root, t
     try:
         assert 'preview' not in window._nav
         assert 'preview' not in window._pages
-        assert 'mosaic' not in window._nav
         assert 'mosaic' in window._pages
         assert window.mosaic_page is not None
-        window.show('mosaic')
-        assert window._page == 'displays'
+        window._nav['mosaic'][2].invoke()
+        assert window._page == 'mosaic'
+        assert window._title.cget('text') == 'MOSAIC'
         window.show('designer')
         page = window.designer_page
         page.widgets[0]['label'] = 'MY CURRENT DESIGN'

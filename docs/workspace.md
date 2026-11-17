@@ -39,7 +39,7 @@ Undo and Redo below the canvas view toggles restore widget additions, removals, 
 
 Grid, Snap 8 PX and Guides are independent toggle buttons with explicit ON/OFF text. Enabled options use the cyan accent; disabled options use muted text. Guides controls the solid center lines at 50% opacity. View choices continue to save with canvases and sessions.
 
-Mosaic is temporarily hidden from navigation, along with the Displays merge action and saved-mosaic summary. Its code and saved data remain intact. Restoring a session that last showed Mosaic opens Displays instead. Set `MOSAIC_VISIBLE` in `shell.py` to restore the existing interfaces.
+Open **Mosaic** from the Studio sidebar to edit an arrangement.
 
 Designer is the single sidebar entry for working on a design. The Edit / Preview buttons above the canvas change its mode without rebuilding either view or replacing widgets. The header separates canvas identity and the Edit/Preview switch, file actions, and device controls. Save/Save As, Open Canvas and Choose Template form the canvas file row, with a temporary Save as Template · Dev authoring action. A divider separates target selection, link details, Push, Stop Updates and live status. Zoom lives inside the Canvas pane, with Grid, Snap 8 PX and Center Guides grouped as horizontal toggle buttons directly below it. Pressed buttons indicate enabled options.
 
@@ -70,8 +70,8 @@ Arranging widgets does not change a running display until the next Push.
 
 ## Mosaic arrangements
 
-Mosaic is currently hidden in normal Studio navigation. The Mosaic page can
-save and reopen side-by-side, stacked, quad and strip arrangements. **Open
+The Mosaic page can save and reopen side-by-side, stacked, quad and strip
+arrangements. **Open
 Saved Mosaic** restores the grid, row-major tile assignments, empty slots and
 bezel settings. An unavailable panel keeps its slot. Assigning a display to
 another slot moves it there. Mosaic assignments are independent of selection

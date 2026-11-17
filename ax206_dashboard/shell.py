@@ -20,8 +20,8 @@ HEAD = ("Rajdhani", 16, "bold")
 NAV = ("Rajdhani", 11, "bold")
 DISPLAY = ("Orbitron", 18)
 
-# Temporarily hide Mosaic while retaining its page, controls and saved data.
-MOSAIC_VISIBLE = False
+# Keep the Displays-page Mosaic shortcuts hidden while the editor is available.
+MOSAIC_DISPLAY_CONTROLS_VISIBLE = False
 
 PAGES = (
     ("displays", "DISPLAYS"),
@@ -84,8 +84,6 @@ class StudioWindow:
                                     activebackground=self.p.raised, cursor='hand2', takefocus=True)
         self._menu_icon.pack(pady=(12, 8))
         for page, _label in PAGES:
-            if page == 'mosaic' and not MOSAIC_VISIBLE:
-                continue
             if page == "sources":
                 tk.Frame(nav, bg=self.p.void).pack(fill="y", expand=True)
             row = tk.Frame(nav, bg=self.p.void, height=44)
@@ -156,8 +154,6 @@ class StudioWindow:
 
     def show(self, page: str) -> None:
         log.debug("show page %s", page)
-        if page == 'mosaic' and not MOSAIC_VISIBLE:
-            page = 'displays'
         if page == 'preview':
             self.set_workspace_mode('preview')
             page = 'designer'
@@ -248,7 +244,7 @@ class StudioWindow:
         self.selected.pack(side="left", padx=16)
         self._button(head, "RESCAN", self._rescan).pack(side="left", padx=4)
         self.merge = self._button(head, "SELECT 2+ TO MERGE", lambda: self.show("mosaic"))
-        if MOSAIC_VISIBLE:
+        if MOSAIC_DISPLAY_CONTROLS_VISIBLE:
             self.merge.pack(side="left", padx=4)
         body = tk.Frame(page, bg=self.p.bg)
         body.pack(fill="both", expand=True, padx=24)
@@ -287,7 +283,7 @@ class StudioWindow:
         panels.extend(self._new_card(item) for item in data["discovered"])
         self._display_panels = panels
         self._place_board(panels)
-        if not MOSAIC_VISIBLE:
+        if not MOSAIC_DISPLAY_CONTROLS_VISIBLE:
             self.mosaic_panel.grid_remove()
             self.log_panel.grid_configure(column=0, columnspan=self._board_columns, padx=0)
         self.root.after_idle(self._fit_screens)
