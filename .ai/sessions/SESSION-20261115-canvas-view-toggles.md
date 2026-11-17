@@ -1,0 +1,3 @@
+Completed S001.T030. Grid, Snap 8 PX and Center Guides now use independent horizontal native toggle buttons below Canvas zoom. Solid cyan center guides use an RGBA overlay at alpha 128/255, preserving the same opacity at their intersection and leaving the device raster unchanged. Saved preferences and zoom/orientation remain covered.
+
+Verification: focused 9 passed in 48.75s; full suite 154 passed in 180.43s. In-memory opaque guides fail the opacity regression as expected. No current Studio or hardware output changed. Reopen Studio to load UI changes. No commit/push: no initial commit or remote; existing untracked work and credentials remain untouched.

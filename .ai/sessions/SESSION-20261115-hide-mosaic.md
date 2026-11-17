@@ -1,0 +1,3 @@
+Completed S001.T033. MOSAIC_VISIBLE=False hides the sidebar entry, Displays merge action and saved-mosaic summary. Bus log spans the available columns. The Mosaic page is still constructed; all implementation and saved Mosaic data remain intact. Hidden Mosaic routes, including restored sessions, open Displays. Set the flag true and reopen Studio to restore the interface later.
+
+Verification: focused workspace/displays/Mosaic suite 21 passed in 57.99s; full suite 156 passed in 174.95s. In-memory flag=true fails the hidden-panel assertion as expected. Standalone Mosaic tests remain green. Reopen Studio to load the UI change. No commit/push: no initial commit or remote; existing untracked work and credentials remain untouched.

@@ -1,0 +1,230 @@
+"""General preferences connected to desktop behavior and local sessions."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+import queue
+import threading
+import time
+
+from ax206_dashboard.session import SessionStore, clean_widgets
+from ax206_dashboard.windows_startup import StartupRegistration
+
+UPDATES_NOTE = 'Updates unavailable: no release feed is configured for this source checkout.'
+
+
+class TrayIcon:
+    def __init__(self, enqueue):
+        import pystray
+        from PIL import Image, ImageDraw, ImageFont
+
+        image = Image.new('RGBA', (64, 64), '#07080a')
+        font = ImageFont.truetype(str(Path(__file__).with_name('fonts') / 'Orbitron-Medium.ttf'), 24)
+        ImageDraw.Draw(image).text((7, 16), 'AX', font=font, fill='#7fe7ff')
+        ready = threading.Event()
+        errors = []
+        self.icon = pystray.Icon('AX206DashboardStudio', image, 'AX206 Dashboard Studio',
+            menu=pystray.Menu(
+                pystray.MenuItem('Open Studio', lambda icon, item: enqueue('show'), default=True),
+                pystray.MenuItem('Restart engine', lambda icon, item: enqueue('restart')),
+                pystray.MenuItem('Quit', lambda icon, item: enqueue('quit'))))
+        def setup(icon):
+            try:
+                icon.visible = True
+            except Exception as exc:
+                errors.append(exc)
+            finally:
+                ready.set()
+        self.icon.run_detached(setup=setup)
+        if not ready.wait(2) or errors:
+            self.icon.stop()
+            raise OSError('The system tray icon could not be created. Studio will remain visible.')
+
+    def close(self):
+        self.icon.stop()
+
+
+class DesktopRuntime:
+    def __init__(self, window, *, startup=None, tray_factory=TrayIcon, activation=None):
+        self.window = window
+        self.root = window.root
+        self.settings = window.studio.settings
+        self.startup = startup or StartupRegistration(Path.cwd())
+        self.tray_factory = tray_factory
+        self.activation = activation
+        self.tray = None
+        self.actions = queue.SimpleQueue()
+        self.store = None
+        self.folder = None
+        self.closed = False
+        self.last_signature = None
+        self.pending_signature = None
+        self.save_at = None
+
+    def _ensure_tray(self):
+        if self.tray is None:
+            self.tray = self.tray_factory(self.actions.put)
+
+    def apply(self, previous=None):
+        """Apply saved settings; failures are reported to the settings transaction."""
+        folder = Path(self.settings.library_folder).expanduser().resolve()
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / 'plugins').mkdir(exist_ok=True)
+        candidate = SessionStore(folder)
+        if self.folder is not None and folder != self.folder:
+            candidate.save(self.snapshot())
+        if self.settings.keep_in_tray or self.settings.start_minimized:
+            self._ensure_tray()
+        if previous is None or previous['start_with_os'] != self.settings.start_with_os:
+            self.startup.set_enabled(self.settings.start_with_os)
+        if self.folder != folder:
+            self.window.switch_library(folder)
+            self.store = candidate
+            self.folder = folder
+            self.last_signature = None
+
+    def start(self):
+        self.root.protocol('WM_DELETE_WINDOW', self.close_requested)
+        self.root.bind('<Destroy>', lambda event: self.close() if event.widget is self.root else None, add='+')
+        applied = True
+        try:
+            self.apply()
+        except Exception as exc:
+            applied = False
+            self.window.status.configure(text=f'General settings could not be applied: {exc}')
+            # Restore stays available even if the startup entry or tray failed.
+            self.folder = Path(self.settings.library_folder).expanduser().resolve()
+            self.store = SessionStore(self.folder)
+        if self.settings.restore_dashboards:
+            try:
+                self.restore()
+            except (OSError, ValueError, TypeError) as exc:
+                applied = False  # Keep restore failures visible even on a minimized launch.
+                self.window.status.configure(text=f'Could not restore dashboard: {exc}')
+                if self.store.path.exists():
+                    backup = self.store.path.with_name('last-session.invalid-' + str(time.time_ns()) + '.json')
+                    try:
+                        backup.write_bytes(self.store.path.read_bytes())
+                    except OSError:
+                        pass
+        if applied and self.settings.start_minimized and self.tray is not None:
+            self.root.withdraw()
+        self.root.after(100, self.poll)
+
+    def snapshot(self):
+        page = self.window.designer_page
+        active = {}
+        for name, target in self.window.live_dashboards.targets.items():
+            widgets = target if isinstance(target, list) else target.widgets
+            active[name] = clean_widgets(widgets)
+        return {'version': 1, 'widgets': clean_widgets(page.widgets), 'selected': page.selected,
+                'zoom': page.zoom, 'target': self.window.target_name.get(),
+                'preview': self.window.preview_name.get(), 'page': self.window._page, 'active': active,
+                'workspace_mode': getattr(self.window, 'workspace_mode', 'edit'),
+                'canvas': page.session_canvas_ref() if hasattr(page, 'session_canvas_ref') else None}
+
+    def restore(self):
+        document = self.store.load()
+        if document is None:
+            return
+        page = self.window.designer_page
+        if hasattr(page, 'history'):
+            page.history.reset()
+        page.widgets = document['widgets']
+        selected = document.get('selected')
+        page.selected = selected if isinstance(selected, str) and selected in {item['id'] for item in page.widgets} else None
+        if hasattr(page, '_choose'):
+            page._choose({page.selected} if page.selected else set(), page.selected)
+        page.zoom = document['zoom']
+        if hasattr(page, 'restore_canvas_ref'):
+            page.restore_canvas_ref(document.get('canvas'))
+        self.window.target_name.set(document.get('target', ''))
+        if hasattr(self.window, 'set_workspace_mode'):
+            self.window.set_workspace_mode(document.get('workspace_mode', 'edit'))
+        if document.get('page') in self.window._pages or document.get('page') == 'preview':
+            self.window.show(document['page'])
+        if self.window.preview_name is not self.window.target_name:
+            self.window.preview_name.set(document.get('preview', ''))
+        page._redraw()
+        saved = {item.name for item in self.window.studio.desk.store.displays}
+        for name, widgets in document['active'].items():
+            if name in saved:
+                self.window.live_dashboards.start(name, widgets)
+
+    @staticmethod
+    def signature(document):
+        document = json.loads(json.dumps(document))
+        from ax206_dashboard.compound import layout_copy
+        for widgets in [document['widgets'], *document['active'].values()]:
+            widgets[:] = layout_copy(widgets, signature=True)
+        return json.dumps(document, sort_keys=True)
+
+    def save(self):
+        if self.store is not None:
+            document = self.snapshot()
+            self.store.save(document)
+            self.last_signature = self.signature(document)
+            self.save_at = None
+
+    def poll(self):
+        if self.closed:
+            return
+        try:
+            if self.activation is not None and self.activation.exists():
+                self.activation.unlink()
+                self.show()
+            while not self.actions.empty():
+                action = self.actions.get()
+                if action == 'show':
+                    self.show()
+                elif action == 'restart':
+                    self.window._restart_engine()
+                elif action == 'quit':
+                    self.quit()
+                    return
+            signature = self.signature(self.snapshot())
+            if signature != self.pending_signature:
+                self.pending_signature = signature
+                if signature != self.last_signature:
+                    self.save_at = time.monotonic() + .5
+            if self.save_at is not None and time.monotonic() >= self.save_at:
+                self.save_at = None
+                self.save()
+        except (OSError, ValueError, TypeError) as exc:
+            self.window.status.configure(text=f'Could not save dashboard session: {exc}')
+        finally:
+            if not self.closed:
+                self.root.after(100, self.poll)
+
+    def show(self):
+        self.root.deiconify()
+        self.root.lift()
+
+    def close_requested(self):
+        if self.settings.keep_in_tray:
+            try:
+                self._ensure_tray()
+                self.save()
+                self.root.withdraw()
+                return
+            except Exception as exc:
+                self.window.status.configure(text=f'Could not close to tray: {exc}')
+                return
+        self.quit()
+
+    def quit(self):
+        try:
+            self.save()
+        except (OSError, ValueError) as exc:
+            self.window.status.configure(text=f'Could not save dashboard session: {exc}')
+            self.show()
+            return
+        self.close()
+        self.root.destroy()
+
+    def close(self):
+        self.closed = True
+        if self.tray is not None:
+            self.tray.close()
+            self.tray = None

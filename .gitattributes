@@ -1,0 +1,2 @@
+# Preserve bundled upstream artifacts and notices exactly as supplied.
+ax206_dashboard/third_party/** -text -whitespace

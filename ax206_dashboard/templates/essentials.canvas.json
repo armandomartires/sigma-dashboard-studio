@@ -1,0 +1,83 @@
+{
+  "format": "ax206-canvas",
+  "version": 1,
+  "name": "Essentials",
+  "size": [
+    480,
+    320
+  ],
+  "widgets": [
+    {
+      "id": "w1",
+      "label": "CPU LOAD",
+      "value": "17",
+      "unit": "%",
+      "source": "CPU LOAD %",
+      "plugin": "system-monitor",
+      "refresh": "1000MS",
+      "caution": "70",
+      "critical": "90",
+      "kind": "GAUGE",
+      "x": 16,
+      "y": 16,
+      "w": 216,
+      "h": 192,
+      "accent": "#e8ecef"
+    },
+    {
+      "id": "w7",
+      "label": "RAM USED",
+      "value": "37",
+      "unit": "%",
+      "source": "RAM USED",
+      "plugin": "system-monitor",
+      "refresh": "5000MS",
+      "caution": "80",
+      "critical": "95",
+      "kind": "METER",
+      "x": 248,
+      "y": 16,
+      "w": 216,
+      "h": 96,
+      "accent": "#e8ecef"
+    },
+    {
+      "id": "w4",
+      "label": "LOCAL TIME",
+      "value": "14:41:23",
+      "unit": "",
+      "source": "LOCAL TIME",
+      "plugin": "system-monitor",
+      "refresh": "1000MS",
+      "caution": "",
+      "critical": "",
+      "kind": "CLOCK",
+      "x": 248,
+      "y": 128,
+      "w": 216,
+      "h": 80,
+      "accent": "#e8ecef"
+    },
+    {
+      "id": "w8",
+      "label": "HOST",
+      "value": "\u2014",
+      "unit": "",
+      "source": "HOST NAME",
+      "plugin": "system-monitor",
+      "refresh": "10000MS",
+      "caution": "",
+      "critical": "",
+      "kind": "TEXT",
+      "x": 16,
+      "y": 224,
+      "w": 448,
+      "h": 80,
+      "accent": "#e8ecef"
+    }
+  ],
+  "zoom": 125,
+  "grid": true,
+  "snap": true,
+  "selected": "w1"
+}

@@ -1,0 +1,7 @@
+# Widget arrangement
+
+Completed S001.T026. Designer Edit mode adds familiar six-axis alignment icons, canvas/selection reference, nine combined Position presets, equal-gap horizontal/vertical distribution, flat Group/Ungroup and persistent group metadata. Shift-click on canvas/layers or marquee from empty space selects multiple widgets; Ctrl+A selects all. Group selection expands members; group/multi drag and arrow nudges preserve offsets. Arrows move one pixel, Shift ten, independently of snap; Ctrl+G groups, Ctrl+Shift+G ungroups. Canvas-scoped keys preserve text entry behavior. Preview hides controls and blocks mutations. X/Y edits translate selections, resizing is single-widget only.
+
+Verification: new arrange suite 14 passed in 6.43s; compatibility suite 14 passed in 36.88s; full suite 148 passed in 156.15s. Compileall passed. Regression failed at expected group bounds when alignment was disabled in memory. Eight icons visually checked at actual 24 px size. Tests used isolated widgets/temporary libraries with no current-window manipulation or USB writes.
+
+Reference: docs/workspace.md and docs/canvases.md. Current interface needs one reload for new controls; source/module changes do not rebuild Tk. No commit/push: no initial commit/remote, prior untracked work/credentials left untouched. Next: reload after preserving current canvas/session, then use arrangement controls; Push remains explicit.

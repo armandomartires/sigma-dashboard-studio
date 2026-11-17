@@ -1,0 +1,83 @@
+{
+  "format": "ax206-canvas",
+  "version": 1,
+  "name": "Performance graphs",
+  "size": [
+    480,
+    320
+  ],
+  "widgets": [
+    {
+      "id": "w1",
+      "label": "CPU LOAD",
+      "value": "\u2014",
+      "unit": "%",
+      "source": "CPU LOAD %",
+      "plugin": "system-monitor",
+      "refresh": "1000MS",
+      "caution": "",
+      "critical": "",
+      "kind": "SPARKLINE",
+      "x": 16,
+      "y": 16,
+      "w": 216,
+      "h": 136,
+      "accent": "#e8ecef"
+    },
+    {
+      "id": "w2",
+      "label": "GPU LOAD",
+      "value": "\u2014",
+      "unit": "%",
+      "source": "GPU LOAD %",
+      "plugin": "system-monitor",
+      "refresh": "1000MS",
+      "caution": "",
+      "critical": "",
+      "kind": "SPARKLINE",
+      "x": 248,
+      "y": 16,
+      "w": 216,
+      "h": 136,
+      "accent": "#e8ecef"
+    },
+    {
+      "id": "w3",
+      "label": "RAM USED (GiB)",
+      "value": "\u2014",
+      "unit": "GiB",
+      "source": "RAM USED GiB",
+      "plugin": "system-monitor",
+      "refresh": "1000MS",
+      "caution": "",
+      "critical": "",
+      "kind": "SPARKLINE",
+      "x": 16,
+      "y": 168,
+      "w": 216,
+      "h": 136,
+      "accent": "#e8ecef"
+    },
+    {
+      "id": "w4",
+      "label": "VRAM USED",
+      "value": "\u2014",
+      "unit": "GiB",
+      "source": "VRAM USED GiB",
+      "plugin": "system-monitor",
+      "refresh": "1000MS",
+      "caution": "",
+      "critical": "",
+      "kind": "SPARKLINE",
+      "x": 248,
+      "y": 168,
+      "w": 216,
+      "h": 136,
+      "accent": "#e8ecef"
+    }
+  ],
+  "zoom": 125,
+  "grid": true,
+  "snap": true,
+  "selected": "w1"
+}

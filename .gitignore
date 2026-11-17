@@ -1,0 +1,14 @@
+.env
+.env.*
+!.env.example
+__pycache__/
+.venv/
+.pytest_cache/
+*.egg-info/
+displays.json
+settings.json
+plugins.json
+*.json.tmp
+logs/
+.ai/tmp/
+.studio-activate
