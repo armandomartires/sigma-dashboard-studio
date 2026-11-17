@@ -48,7 +48,7 @@ Designer is the single sidebar entry for working on a design. The Edit / Preview
 
 Switching modes keeps widget edits, selection, zoom and the selected panel. Both display selectors reference the same target variable. Preview uses the shared zoom rather than an independent scale. Changes to brightness/orientation use the existing saved per-panel settings. Changing modes does not push, stop or restart a display; Push applies the current design and Stop Updates stops active streams as before. Fresh sensor values continue updating the preview while it is visible.
 
-The last workspace mode is included in the atomic session snapshot. Older sessions without a mode open in Edit; a legacy saved Preview page opens the Designer workspace in Preview mode. Legacy navigation actions such as Mosaic's Preview on Hardware also open this mode.
+The last workspace mode is included in the atomic session snapshot. Older sessions without a mode open in Edit. A legacy saved Preview page opens the Designer workspace in Preview mode.
 
 Tests cover navigation consolidation, retained design object/selection/zoom/target, Preview's editing guard, shared Push and status, and new/legacy session restoration. The standalone PreviewPage component remains usable by rendering tests; normal Studio embeds it inside Designer.
 
@@ -84,8 +84,20 @@ starting at X 504. Turning compensation off removes the gap while remembering
 its configured size.
 
 Older records with a supported grid open in their saved display order with
-compensation off. The canvas still shows example artwork, and **Push Test
-Color** sends solid colors to the assigned panels.
+compensation off.
+
+Mosaic scales the current Designer canvas to fill the merged width and height.
+It uses the current widget values and unsaved layout edits. The preview masks
+bezel gaps and empty slots. **Push** takes one snapshot, renders it once, and
+sends each assigned AX206 its own 480 × 320 crop. Artwork under a compensated
+gap is omitted from the panels. Each slice uses its panel's saved brightness
+and landscape orientation. Portrait settings need to be changed to a
+landscape orientation for this grid.
+
+Each tile reports its own result. A disconnected panel can fail while the
+other panels receive their slices. Mosaic replaces any Designer refresh on
+the addressed landscape panels after their in-flight frames finish. Other
+panels keep refreshing. Push again to send newer readings or layout edits.
 
 System Monitor in the Designer widget list includes **NET IN / OUT · SPARKLINE**. It combines inbound/outbound traffic with distinct labelled lines on one shared MB/s scale. Canvas saves and session restoration retain both source bindings.
 

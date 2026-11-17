@@ -27,7 +27,7 @@ class LiveDashboards:
         self.clock = clock
         self.targets: dict[str, _Target] = {}
         self.results = queue.SimpleQueue()
-        self.workers = []
+        self.workers = {}
 
     def start(self, name: str, widgets: list[dict]) -> None:
         previous = self.targets.get(name)
@@ -41,13 +41,22 @@ class LiveDashboards:
         # An already running USB transaction finishes; no next frame is queued.
         self.targets.clear()
 
+    def stop_targets(self, names) -> tuple[threading.Thread, ...]:
+        """Stop scheduling these streams and return writes still in flight."""
+        workers = []
+        for name in names:
+            self.targets.pop(name, None)
+            if name in self.workers:
+                workers.append(self.workers[name])
+        return tuple(workers)
+
     def close(self, timeout=5) -> None:
         self.stop()
         deadline = time.monotonic() + timeout
-        for worker in self.workers:
+        for worker in self.workers.values():
             worker.join(max(0, deadline - time.monotonic()))
 
-    def tick(self, fields) -> list[tuple]:
+    def tick(self, fields, *, blocked=()) -> list[tuple]:
         """Called on the UI thread. Workers never access Tk or the plugin library."""
         updates = []
         while not self.results.empty():
@@ -59,15 +68,15 @@ class LiveDashboards:
                 del self.targets[name]
             updates.append((name, error, readings, values))
         now = self.clock()
+        self.workers = {name: worker for name, worker in self.workers.items() if worker.is_alive()}
         for name, target in list(self.targets.items()):
-            if target.busy or now < target.due:
+            if name in blocked or name in self.workers or target.busy or now < target.due:
                 continue
             target.busy = True
             target.due = now + 1
             widgets = deepcopy(target.widgets)
-            self.workers = [worker for worker in self.workers if worker.is_alive()]
             worker = threading.Thread(target=self._send, args=(name, target, widgets, tuple(fields)), daemon=True)
-            self.workers.append(worker)
+            self.workers[name] = worker
             worker.start()
         return updates
 

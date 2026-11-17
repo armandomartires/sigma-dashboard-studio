@@ -72,30 +72,6 @@ def paint_single(
     return boxes
 
 
-def paint_mosaic(
-    canvas: tk.Canvas,
-    x: int,
-    y: int,
-    tile: int,
-    tile_h: int,
-    gap: int,
-    *,
-    columns: int,
-    rows: int,
-    backlight: int = 100,
-    tag: str = "art",
-) -> None:
-    """Draw the merged example, one frame per tile, with a gap for the bezel."""
-
-    canvas.delete(tag)
-    for row in range(rows):
-        for column in range(columns):
-            left = x + column * (tile + gap)
-            top = y + row * (tile_h + gap)
-            _panel(canvas, left, top, tile, tile_h, backlight, tag)
-            _mosaic_tile(canvas, left, top, tile, tile_h, column, row, columns, backlight, tag)
-
-
 def _panel(canvas, x, y, width, height, backlight, tag) -> None:
     canvas.create_rectangle(x, y, x + width, y + height, fill=_dim("#07080a", backlight), outline="", tags=tag)
 
@@ -351,25 +327,6 @@ def _series(canvas, x, y, w, h, ink, tag, samples=_SERIES, maximum=None) -> None
         py = y + h - h * fraction
         points.extend((px, py))
     canvas.create_line(*points, fill=ink, width=2, smooth=True, tags=(tag, 'spark-series'))
-
-
-def _mosaic_tile(canvas, x, y, w, h, column, row, columns, backlight, tag) -> None:
-    muted = _dim("#7e8790", backlight)
-    ink = _dim("#e8ecef", backlight)
-    cyan = _dim("#7fe7ff", backlight)
-    amber = _dim("#ffc857", backlight)
-    if column == 0 and row == 0:
-        canvas.create_text(x + 12, y + 10, text="DESK-WALL  ·  SYSTEM", fill=ink, anchor="nw", font=("Rajdhani", max(8, int(h * 0.06)), "bold"), tags=tag)
-    if column == columns - 1 and row == 0:
-        canvas.create_text(x + w - 12, y + 8, text="LOCAL TIME", fill=muted, anchor="ne", font=("Share Tech Mono", max(6, int(h * 0.045))), tags=tag)
-        canvas.create_text(x + w - 12, y + h * 0.16, text="14:32:07", fill=ink, anchor="ne", font=("Orbitron", max(8, int(h * 0.09))), tags=tag)
-    _series(canvas, x + 12, y + h * 0.38, w - 24, h * 0.22, cyan, tag)
-    slots = (("CPU TEMP", "50.2 °C"), ("GPU LOAD", "67 %"), ("NET DOWN", "84.2 MB/S"))
-    slot = column if column < len(slots) else None
-    if rows_label := (slots[column] if slot is not None and row == 0 else None):
-        canvas.create_text(x + 12, y + h * 0.72, text=rows_label[0], fill=muted, anchor="nw", font=("Share Tech Mono", max(6, int(h * 0.045))), tags=tag)
-        accent = amber if column == 1 else ink
-        canvas.create_text(x + 12, y + h * 0.8, text=rows_label[1], fill=accent, anchor="nw", font=("Orbitron", max(8, int(h * 0.08))), tags=tag)
 
 
 def _dim(color: str, level: int) -> str:

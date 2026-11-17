@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 from dataclasses import asdict
+from functools import partial
 import json
 from pathlib import Path
 import queue
@@ -15,11 +16,13 @@ import tempfile
 import uuid
 
 from ax206_dashboard.panels import PanelSighting
+from ax206_dashboard.mosaic import LANDSCAPE_ORIENTATIONS
 from ax206_dashboard.plugins import Field
 from ax206_dashboard.sensors import Reading, Sweep
 
 WATCHED = ('engine.py', 'live.py', 'sensors.py', 'render.py', 'dashboard_art.py',
-           'present.py', 'plate.py', 'ax206.py', 'driver.py', 'packets.py', 'plugins.py', 'hardware.py', 'interface_traffic.py', 'weather.py')
+           'present.py', 'plate.py', 'ax206.py', 'driver.py', 'packets.py', 'plugins.py', 'hardware.py',
+           'interface_traffic.py', 'weather.py', 'mosaic.py')
 
 
 class EngineClient:
@@ -122,6 +125,9 @@ class EngineClient:
             self.process.stdin.flush()
 
     def request(self, op, **fields):
+        return self._await_request(*self._submit_request(op, **fields))
+
+    def _submit_request(self, op, **fields):
         reply = queue.Queue()
         with self._lock:
             self._serial += 1
@@ -129,6 +135,14 @@ class EngineClient:
             self._pending[ident] = (self.process, reply)
         try:
             self._write({'id': ident, 'op': op, **fields})
+        except Exception:
+            with self._lock:
+                self._pending.pop(ident, None)
+            raise
+        return ident, reply
+
+    def _await_request(self, ident, reply):
+        try:
             response = reply.get(timeout=60)
             if response.get('error'):
                 raise RuntimeError(response['error'])
@@ -266,6 +280,14 @@ class EngineClient:
 
     def show(self, key, pixels):
         self.request('show', key=key, pixels=base64.b64encode(pixels).decode('ascii'))
+
+    def begin_mosaic(self, arrangement, widgets, panels):
+        ticket = self._submit_request('mosaic', arrangement=arrangement.record(''), widgets=widgets, panels=panels)
+        # A later engine restart must not revive replaced Designer streams.
+        for name in arrangement.displays:
+            if name in panels and panels[name]['orientation'] in LANDSCAPE_ORIENTATIONS:
+                self.targets.pop(name, None)
+        return partial(self._await_request, *ticket)
 
     def present(self, panel, *, text):
         self.request('present', panel=asdict(panel), text=text)

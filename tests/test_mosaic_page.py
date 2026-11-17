@@ -26,9 +26,9 @@ def _host(root):
         def show(self, page: str) -> None:
             self.shown = page
 
-        def _push_mosaic(self, names):
-            self.pushed = names
-            return names
+        def _push_mosaic(self, arrangement, finished):
+            self.pushed = arrangement.displays
+            finished({"Right": None, "Left": "Disconnected"})
 
         def _act(self, error, ok: str = "") -> None:
             self.acted = error
@@ -53,7 +53,7 @@ def test_mosaic_page_matches_the_mockup_and_assigns_panels(tk_root) -> None:
     assert "MOSAIC CANVAS" in blob
     assert "SLICES" in blob
     assert "SAVE MOSAIC" in blob
-    assert "EXAMPLE DATA" in blob
+    assert "CURRENT DESIGNER CANVAS" in blob
     assert host.mosaic_name.get() == "DESK-WALL"
     assert host.tiles.winfo_class() == "Frame"
     page.fill(
@@ -69,6 +69,7 @@ def test_mosaic_page_matches_the_mockup_and_assigns_panels(tk_root) -> None:
     assert "Left" in shown
     page.push.invoke()
     assert host.pushed == ("Right", "Left")
+    assert {"SENT", "FAILED", "Disconnected"} <= set(_texts(host.tiles))
     page.radios["1x2"].invoke()
     assert "480 × 664" in page.merged.cget("text")
     assert "X 0-479 · Y 344-663" in _texts(host.tiles)
@@ -116,3 +117,87 @@ def test_saved_mosaic_round_trips_through_the_page(tk_root, tmp_path):
     page.fill(snapshot)
     assert [slot.get() for slot in page.slots] == ["", "Left", "", "Right"]
     assert "OFFLINE" in _texts(host.tiles)
+
+
+def test_mosaic_preview_uses_designer_widgets_and_discards_old_geometry(tk_root):
+    import tkinter as tk
+    from types import SimpleNamespace
+
+    from PIL import Image, ImageColor, ImageTk
+
+    from ax206_dashboard.mosaic_page import MosaicPage
+
+    host = _host(tk_root)
+    widgets = [{"label": "Current design"}]
+    host.designer_page = SimpleNamespace(widgets=widgets)
+    requests = []
+    host.frame_renderer = SimpleNamespace(request=lambda key, values, **options: requests.append((key, values, options)))
+    page = MosaicPage(tk.Frame(tk_root), host)
+    page.fill({"displays": [{"name": "Only", "present": True}]})
+    assert not requests
+    page.set_visible(True)
+    key, values, old = requests[-1]
+    assert key == "mosaic" and values is widgets
+    assert (old["width"], old["height"]) == (984, 320)
+    page.radios["1x2"].invoke()
+    current = requests[-1][2]
+    assert (current["width"], current["height"]) == (480, 664)
+    page.canvas.winfo_width = lambda: 488
+    page.canvas.winfo_height = lambda: 672
+    image = Image.new("RGB", (480, 664), "red")
+    current["callback"](image)
+    old["callback"](Image.new("RGB", (984, 320)))
+    assert page._preview is image
+    masked = ImageTk.getimage(page._photo)
+    assert masked.getpixel((0, 319))[:3] == (255, 0, 0)
+    assert masked.getpixel((0, 320))[:3] == ImageColor.getrgb(page.p.void)
+    assert masked.getpixel((0, 344))[:3] == ImageColor.getrgb(page.p.void)
+    page.set_visible(False)
+    page.refresh_preview()
+    assert len(requests) == 2
+    current["callback"](Image.new("RGB", image.size))
+    assert page._preview is image
+
+
+def test_studio_mosaic_push_uses_current_widgets_and_actual_results(tk_root, tmp_path, monkeypatch):
+    import time
+
+    from ax206_dashboard import render
+    from tests.test_workspace import make_window
+
+    window = make_window(tk_root, tmp_path)
+    page = window.mosaic_page
+    writes = []
+    seen = []
+
+    def raster(widgets, width, height):
+        seen.append((widgets[0]["label"], width, height))
+        # Use a different flat color on either side of the 24-pixel gap.
+        return (b"\xf8\x00" * 480 + b"\xff\xff" * 24 + b"\x00\x1f" * 480) * 320
+
+    def show(key, pixels):
+        writes.append((key, pixels))
+        if key == "right":
+            raise OSError("USB disconnected")
+
+    window.studio.show = show
+    window.designer_page.widgets[0]["label"] = "Unsaved designer edit"
+    window.show("mosaic")
+    monkeypatch.setattr(render, "render_dashboard", raster)
+    try:
+        page.push.invoke()
+        assert page.push.cget("state") == "disabled"
+        window._push_design("Left")
+        assert "Mosaic is sending to Left" in window.status.cget("text")
+        assert "Left" not in window.live_dashboards.targets
+        end = time.monotonic() + 5
+        while page._sending and time.monotonic() < end:
+            tk_root.update()
+            time.sleep(.01)
+        assert seen == [("Unsaved designer edit", 984, 320)]
+        assert [key for key, _ in writes] == ["left", "right"]
+        assert len(writes[0][1]) == len(writes[1][1]) == 480 * 320 * 2
+        assert "Mosaic sent to 1 of 2" in window.status.cget("text")
+        assert {"SENT", "FAILED", "USB disconnected"} <= set(_texts(window.tiles))
+    finally:
+        window._close_engine()

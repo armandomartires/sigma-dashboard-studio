@@ -1,13 +1,11 @@
-"""Mosaic page. One merged canvas, sliced onto the saved panels.
-
-The picture is example layout. Saving still uses the selected displays.
-"""
+"""Arrange, preview and send one shared dashboard across saved AX206 panels."""
 
 from __future__ import annotations
 
 import tkinter as tk
 
-from ax206_dashboard.dashboard_art import paint_mosaic
+from PIL import Image, ImageTk
+
 from ax206_dashboard.mosaic import DEFAULT_BEZEL, LAYOUTS, MAX_BEZEL, MosaicArrangement
 from ax206_dashboard.present import PHYSICAL_HEIGHT, PHYSICAL_WIDTH
 from ax206_dashboard.theme import register_brand_fonts
@@ -22,11 +20,16 @@ class MosaicPage:
         self.p = shell.p
         self.layout = tk.StringVar(value="2x1")
         self.compensate = tk.BooleanVar(value=True)
-        self.sync_refresh = tk.BooleanVar(value=True)
         self.custom = False
         self.slots: list[tk.StringVar] = []
         self._displays: list[dict] = []
-        self._pushed: dict[str, int] = {}
+        self._sending = False
+        self._last_push = None
+        self._visible = False
+        self._preview_size = None
+        self._preview_epoch = 0
+        self._preview = None
+        self._photo = None
         self._filling = False
         self._auto_assign = True
         self._ensure_slots()
@@ -81,14 +84,13 @@ class MosaicPage:
         self.canvas_name.pack(side="right")
         chips = tk.Frame(centre, bg=self.p.surface)
         chips.pack(fill="x", padx=12, pady=8)
-        _chip(chips, self.p, "EXAMPLE DATA", self.p.amber).pack(side="left")
-        self.seam = _chip(chips, self.p, "1 WIDGET SPANS A SEAM", self.p.amber)
-        self.seam.pack(side="left", padx=8)
+        tk.Label(chips, text="CURRENT DESIGNER CANVAS", bg=self.p.surface, fg=self.p.text2, font=DATA).pack(side="left")
         self.custom_mark = _chip(chips, self.p, "CUSTOM", self.p.text2)
-        self.scale_label = tk.Label(chips, text="SCALE 65%", bg=self.p.surface, fg=self.p.text3, font=DATA)
+        self.scale_label = tk.Label(chips, bg=self.p.surface, fg=self.p.text3, font=DATA)
         self.scale_label.pack(side="right")
-        self.canvas = tk.Canvas(centre, bg=self.p.void, highlightthickness=0, width=640, height=300)
-        self.canvas.pack(padx=12, pady=4)
+        self.canvas = tk.Canvas(centre, bg=self.p.void, highlightthickness=0, width=400, height=250)
+        self.canvas.pack(fill="both", expand=True, padx=12, pady=4)
+        self.canvas.bind("<Configure>", lambda _event: self._draw_preview())
         tk.Label(
             centre,
             text="EACH TILE MAPS TO A 480 × 320 SLICE",
@@ -102,24 +104,8 @@ class MosaicPage:
         rhead = tk.Frame(right, bg=self.p.surface)
         rhead.pack(fill="x", padx=12, pady=(12, 0))
         tk.Label(rhead, text="SLICES", bg=self.p.surface, fg=self.p.text1, font=NAV).pack(side="left")
-        tk.Label(rhead, text="SYNC", bg=self.p.surface, fg=self.p.text3, font=DATA).pack(side="right")
         self.shell.tiles = tk.Frame(right, bg=self.p.surface)
         self.shell.tiles.pack(fill="both", expand=True, padx=12, pady=8)
-        sync_row = tk.Frame(right, bg=self.p.surface)
-        sync_row.pack(fill="x", padx=12)
-        tk.Checkbutton(
-            sync_row,
-            variable=self.sync_refresh,
-            bg=self.p.surface,
-            activebackground=self.p.surface,
-            selectcolor=self.p.void,
-            highlightthickness=0,
-        ).pack(side="left")
-        tk.Label(sync_row, text="SYNC REFRESH", bg=self.p.surface, fg=self.p.text2, font=DATA).pack(side="left")
-        self.sync_state = tk.Label(sync_row, text="ON", bg=self.p.surface, fg=self.p.text3, font=DATA)
-        self.sync_state.pack(side="right")
-        self.sync_refresh.trace_add("write", lambda *_: self.sync_state.configure(text="ON" if self.sync_refresh.get() else "OFF"))
-        shell._button(right, "PREVIEW ON HARDWARE", lambda: shell.show("preview")).pack(padx=12, pady=12)
 
         self.shell.mosaic_name.bind("<KeyRelease>", lambda _event: self.canvas_name.configure(text=self.shell.mosaic_name.get() or "—"))
         self._relayout()
@@ -272,11 +258,10 @@ class MosaicPage:
         self._relayout()
 
     def _on_gap(self, value: str) -> None:
-        self.gap_read.configure(text=f"{int(float(value))}PX")
-        self.bezel_state.configure(text="ON" if self.compensate.get() else "OFF")
         if not hasattr(self, "canvas"):
             return
-        self._paint()
+        self.refresh_preview()
+        self._draw_slices()
         self._update_labels()
 
     def _templates(self) -> None:
@@ -310,15 +295,27 @@ class MosaicPage:
         self.shell._act(error, "Mosaic saved.")
 
     def _push(self) -> None:
-        names = self._arrangement().displays
-        self._pushed = dict.fromkeys(self.shell._push_mosaic(names), 100)
+        arrangement = self._arrangement()
+        if self._sending or not arrangement.displays:
+            return
+        self._sending = True
+        self._last_push = None
+        self._update_labels()
         self._draw_slices()
+
+        def finished(results):
+            self._sending = False
+            self._last_push = (arrangement, results)
+            self._update_labels()
+            self._draw_slices()
+
+        self.shell._push_mosaic(arrangement, finished)
 
     def _relayout(self) -> None:
         self._ensure_slots()
         self._draw_assign()
         self._draw_slices()
-        self._paint()
+        self.refresh_preview()
         self._update_labels()
 
     def _update_labels(self) -> None:
@@ -326,7 +323,9 @@ class MosaicPage:
         width, height = arrangement.size
         cols, rows = arrangement.grid
         self.merged.configure(text=f"{width} × {height} PX · {cols} × {rows} TILES · BEZEL {arrangement.gap} PX")
-        self.push.configure(text=f"↑  PUSH TEST COLOR TO {len(arrangement.displays)} DISPLAYS")
+        count = len(arrangement.displays)
+        self.push.configure(text="SENDING…" if self._sending else f"↑  PUSH TO {count} DISPLAYS",
+                            state="disabled" if self._sending or not count else "normal")
         self.assign_count.configure(text=f"{self._count():02d}")
         self.gap_read.configure(text=f"{arrangement.bezel_gap}PX")
         self.bezel_state.configure(text="ON" if arrangement.compensate else "OFF")
@@ -334,30 +333,57 @@ class MosaicPage:
             self.custom_mark.pack(side="left", padx=8)
         else:
             self.custom_mark.pack_forget()
-        if arrangement.gap and cols > 1:
-            self.seam.pack(side="left", padx=8)
-        else:
-            self.seam.pack_forget()
 
-    def _paint(self) -> None:
+    def set_visible(self, visible: bool) -> None:
+        if self._visible == visible:
+            return
+        self._visible = visible
+        self._preview_epoch += 1
+        self.refresh_preview()
+
+    def refresh_preview(self) -> None:
+        if not self._visible:
+            return
+        size = self._arrangement().size
+        if size != self._preview_size:
+            self._preview_size = size
+            self._preview_epoch += 1
+        epoch = self._preview_epoch
+        widgets = self.shell.designer_page.widgets
+
+        def rendered(image):
+            if self._visible and epoch == self._preview_epoch:
+                self._preview = image
+                self._draw_preview()
+
+        width, height = size
+        renderer = getattr(self.shell, 'frame_renderer', None)
+        if renderer is not None:
+            renderer.request('mosaic', widgets, width=width, height=height, backlight=100, callback=rendered)
+        else:
+            from ax206_dashboard.render import render_dashboard, frame_image
+            rendered(frame_image(render_dashboard(widgets, width, height), width, height))
+
+    def _draw_preview(self) -> None:
+        if not self._visible or self._preview is None:
+            return
         arrangement = self._arrangement()
-        cols, rows = arrangement.grid
         width, height = arrangement.size
-        scale = min(620 / width, 280 / height)
-        board_w = round(width * scale) + 16
-        board_h = round(height * scale) + 16
-        self.canvas.configure(width=max(board_w, 200), height=max(board_h, 120))
-        paint_mosaic(
-            self.canvas,
-            8,
-            8,
-            PHYSICAL_WIDTH * scale,
-            PHYSICAL_HEIGHT * scale,
-            arrangement.gap * scale,
-            columns=cols,
-            rows=rows,
-            backlight=80,
-        )
+        view_w, view_h = self.canvas.winfo_width(), self.canvas.winfo_height()
+        if view_w < 16 or view_h < 16 or self._preview.size != (width, height):
+            return
+        scale = min((view_w - 8) / width, (view_h - 8) / height)
+        image = Image.new("RGB", (round(width * scale), round(height * scale)), self.p.void)
+        for index, name in enumerate(arrangement.slots):
+            if name:
+                box = arrangement.tile_box(index)
+                left, top, right, bottom = (round(edge * scale) for edge in box)
+                tile = self._preview.crop(box).resize((right - left, bottom - top), Image.Resampling.NEAREST)
+                image.paste(tile, (left, top))
+        photo = ImageTk.PhotoImage(image, master=self.canvas)
+        self.canvas.delete("art")
+        self.canvas.create_image(view_w // 2, view_h // 2, image=photo, tags="art")
+        self._photo = photo
         self.scale_label.configure(text=f"SCALE {round(100 * scale)}%")
 
     def _draw_assign(self) -> None:
@@ -386,6 +412,7 @@ class MosaicPage:
         for child in host.winfo_children():
             child.destroy()
         arrangement = self._arrangement()
+        results = self._last_push[1] if self._last_push and self._last_push[0] == arrangement else {}
         for index, name in enumerate(arrangement.slots):
             if not name:
                 continue
@@ -396,8 +423,10 @@ class MosaicPage:
             top = tk.Frame(block, bg=self.p.surface)
             top.pack(fill="x")
             tk.Label(top, text=name, bg=self.p.surface, fg=self.p.text1, font=NAV).pack(side="left")
-            state = "READY" if present else "OFFLINE"
-            tk.Label(top, text=state, bg=self.p.surface, fg=self.p.cyan if present else self.p.amber, font=DATA).pack(side="right")
+            error = results.get(name)
+            state = ("FAILED" if error else "SENT") if name in results else ("READY" if present else "OFFLINE")
+            tk.Label(top, text=state, bg=self.p.surface,
+                     fg=self.p.cyan if state in ("READY", "SENT") else self.p.amber, font=DATA).pack(side="right")
             x0, y0, x1, y1 = arrangement.tile_box(index)
             tk.Label(
                 block,
@@ -406,13 +435,9 @@ class MosaicPage:
                 fg=self.p.text3,
                 font=DATA,
             ).pack(anchor="w")
-            level = self._pushed.get(name, 0)
-            tk.Label(block, text="LAST PUSH", bg=self.p.surface, fg=self.p.text3, font=DATA).pack(anchor="w", pady=(4, 0))
-            bar = tk.Canvas(block, width=180, height=8, bg=self.p.surface, highlightthickness=0)
-            bar.pack(anchor="w", pady=2)
-            bar.create_rectangle(0, 2, 180, 6, fill=self.p.void, outline="")
-            bar.create_rectangle(0, 2, 180 * level / 100, 6, fill=self.p.text1, outline="")
-            tk.Label(block, text=f"{level}%", bg=self.p.surface, fg=self.p.text2, font=DATA).pack(anchor="e")
+            if error:
+                tk.Label(block, text=error, bg=self.p.surface, fg=self.p.amber, wraplength=180,
+                         justify="left", font=DATA).pack(anchor="w")
 
     def _ensure_slots(self) -> None:
         while len(self.slots) < self._count():
@@ -431,6 +456,7 @@ class MosaicPage:
                 if other is not slot and other.get() == name:
                     other.set("")
         self._filling = False
+        self._draw_preview()
         self._draw_slices()
         self._update_labels()
 

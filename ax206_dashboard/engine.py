@@ -11,6 +11,7 @@ import threading
 from types import SimpleNamespace
 
 from ax206_dashboard.live import LiveDashboards
+from ax206_dashboard.mosaic import LANDSCAPE_ORIENTATIONS, MosaicArrangement, push_mosaic
 from ax206_dashboard.sensors import SensorFeed
 
 
@@ -50,6 +51,16 @@ def serve(input_stream, output_stream, *, fake=False):
 
     live = LiveDashboards(send, sampler_factory=lambda: sampler)
     commands = queue.Queue()
+    mosaic_worker = None
+    mosaic_names = set()
+
+    def send_mosaic(ident, arrangement, widgets, assigned, inflight):
+        try:
+            result = push_mosaic(arrangement, widgets, assigned, show, inflight=inflight)
+            reply = {'id': ident, 'result': result}
+        except Exception as exc:
+            reply = {'id': ident, 'error': str(exc) or type(exc).__name__}
+        commands.put({'op': 'mosaic_done', 'reply': reply})
 
     def receive():
         try:
@@ -73,6 +84,11 @@ def serve(input_stream, output_stream, *, fake=False):
                 op = command['op']
                 if op == 'quit':
                     return
+                if op == 'mosaic_done':
+                    mosaic_worker = None
+                    mosaic_names.clear()
+                    emit(command['reply'])
+                    continue
                 try:
                     result = None
                     if op == 'ping':
@@ -93,9 +109,24 @@ def serve(input_stream, output_stream, *, fake=False):
                         live.start(command['panel']['name'], command['widgets'])
                     elif op == 'stop':
                         if command.get('name'):
-                            live.targets.pop(command['name'], None)
+                            live.stop_targets((command['name'],))
                         else:
                             live.stop()
+                    elif op == 'mosaic':
+                        if mosaic_worker is not None:
+                            raise RuntimeError('A Mosaic push is already running.')
+                        arrangement = MosaicArrangement.from_record(command['arrangement'])
+                        assigned = command['panels']
+                        mosaic_names = {name for name in arrangement.displays if name in assigned
+                                        and assigned[name]['orientation'] in LANDSCAPE_ORIENTATIONS}
+                        inflight = live.stop_targets(mosaic_names)
+                        mosaic_worker = threading.Thread(
+                            target=send_mosaic,
+                            args=(command['id'], arrangement, command['widgets'], assigned, inflight),
+                            daemon=True,
+                        )
+                        mosaic_worker.start()
+                        continue
                     elif op == 'scan':
                         result = [] if fake else [asdict(row) for row in list_attached_panels()]
                     elif op == 'show':
@@ -114,7 +145,7 @@ def serve(input_stream, output_stream, *, fake=False):
                         emit({'id': command['id'], 'result': result})
                 except Exception as exc:
                     emit({'id': command.get('id'), 'error': str(exc)})
-            for name, error, readings, values in live.tick(fields):
+            for name, error, readings, values in live.tick(fields, blocked=mosaic_names):
                 emit({'event': 'frame', 'name': name, 'error': error,
                       'readings': {key: asdict(value) for key, value in readings.items()}, 'values': values})
             if subscribed and sampler.sequence != last_sequence:
@@ -122,6 +153,8 @@ def serve(input_stream, output_stream, *, fake=False):
                 emit({'event': 'telemetry', 'sweep': _sweep_message(sampler.latest, weather_configured)})
     finally:
         live.close()
+        if mosaic_worker is not None:
+            mosaic_worker.join(timeout=5)
         sessions.close()
         sampler.close()
         from ax206_dashboard.hardware import monitor

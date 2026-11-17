@@ -132,6 +132,7 @@ def test_push_buttons_capture_a_snapshot_before_the_background_worker() -> None:
         designer_page=SimpleNamespace(widgets=default_widgets()),
         studio=SimpleNamespace(push_dashboard=lambda name, widgets: sent.append((name, widgets))),
         _run_panel=pending.append,
+        _mosaic_pending=set(),
         live_dashboards=SimpleNamespace(start=lambda name, widgets: sent.append((name, [dict(w) for w in widgets]))),
         status=SimpleNamespace(configure=lambda **_kwargs: None),
         _named=lambda name: {"name": name, "color": "ffffff"},

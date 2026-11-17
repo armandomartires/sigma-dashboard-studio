@@ -30,7 +30,7 @@ def test_sidebar_button_expands_labels_without_changing_workspace(tk_root, tmp_p
         window._menu_icon.invoke()
         assert int(window._nav_panel.cget('width')) == 188
         assert window._nav['designer'][2].cget('text') == 'DESIGNER'
-        assert 'mosaic' not in window._nav
+        assert window._nav['mosaic'][2].cget('text') == 'MOSAIC'
         assert window._page == 'designer' and page.widgets is original
         window._nav['sources'][2].invoke()
         assert window._page == 'sources'

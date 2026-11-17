@@ -45,6 +45,30 @@ def test_real_engine_restarts_and_retains_active_design():
     assert client.process.poll() is not None
 
 
+def test_real_engine_accepts_mosaic_and_keeps_unrelated_refreshes():
+    from dataclasses import asdict
+
+    from ax206_dashboard.mosaic import MosaicArrangement
+
+    left = SavedDisplay('Left', 'left')
+    other = SavedDisplay('Other', 'other')
+    client = EngineClient(lambda: [left, other], watch=False, fake=True)
+    try:
+        client.start('Left', default_widgets())
+        assert _frame(client)[0] == 'Left'
+        client.start('Other', default_widgets())
+        finish = client.begin_mosaic(MosaicArrangement('2x1', ('Left', 'Missing')), default_widgets(),
+                                     {'Left': asdict(left)})
+        assert set(client.targets) == {'Other'}
+        assert finish() == {
+            'Left': None, 'Missing': 'Display is no longer saved.',
+        }
+        assert _frame(client)[0] == 'Other'
+        assert _frame(client)[0] == 'Other'
+    finally:
+        client.close()
+
+
 def test_engine_crash_and_source_changes_restore_active_targets():
     client = EngineClient(lambda: [SavedDisplay('Left', 'fake')], fake=True)
     try:

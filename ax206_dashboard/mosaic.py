@@ -2,7 +2,7 @@
 
 from dataclasses import dataclass
 
-from ax206_dashboard.present import PHYSICAL_HEIGHT, PHYSICAL_WIDTH
+from ax206_dashboard.present import PHYSICAL_HEIGHT, PHYSICAL_WIDTH, _transform
 
 LAYOUTS = {
     "2x1": (2, 1, "SIDE BY SIDE"),
@@ -12,6 +12,7 @@ LAYOUTS = {
 }
 DEFAULT_BEZEL = 24
 MAX_BEZEL = 48
+LANDSCAPE_ORIENTATIONS = (0, 180, 360)
 
 
 @dataclass(frozen=True)
@@ -84,3 +85,44 @@ class MosaicArrangement:
             if title == f"{columns} × {rows}" and isinstance(displays, list) and 2 <= len(displays) <= count:
                 return cls(layout, tuple(displays) + ("",) * (count - len(displays)), compensate=False)
         raise ValueError("Unsupported saved mosaic layout.")
+
+
+def push_mosaic(arrangement, widgets, panels, show, *, inflight=()):
+    """Render one device-depth snapshot and send its assigned landscape slices.
+
+    Panels are keyed by saved name. Each result is None on success or a
+    message for that panel; a missing or failed panel does not affect its peers.
+    """
+    from ax206_dashboard.render import render_dashboard
+
+    width, height = arrangement.size
+    results = {}
+    targets = []
+    for index, name in enumerate(arrangement.slots):
+        if not name:
+            continue
+        panel = panels.get(name)
+        if panel is None:
+            results[name] = "Display is no longer saved."
+        elif panel["orientation"] not in LANDSCAPE_ORIENTATIONS:
+            results[name] = "Use a landscape orientation for Mosaic."
+        else:
+            targets.append((index, name, panel))
+    if not targets:
+        return results
+
+    frame = memoryview(render_dashboard(widgets, width, height))
+    for worker in inflight:
+        worker.join()
+    stride = width * 2
+    for index, name, panel in targets:
+        left, top, right, bottom = arrangement.tile_box(index)
+        pixels = b"".join(frame[y * stride + left * 2:y * stride + right * 2] for y in range(top, bottom))
+        try:
+            pixels = _transform(pixels, PHYSICAL_WIDTH, PHYSICAL_HEIGHT, panel["backlight"], panel["orientation"])
+            show(panel["key"], pixels)
+        except Exception as exc:
+            results[name] = str(exc) or type(exc).__name__
+        else:
+            results[name] = None
+    return results
