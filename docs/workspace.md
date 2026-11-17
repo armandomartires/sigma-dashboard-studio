@@ -77,8 +77,8 @@ bezel settings. An unavailable panel keeps its slot. Assigning a display to
 another slot moves it there. Mosaic assignments are independent of selection
 on the Displays page.
 
-Each tile covers 480 × 320 pixels. With bezel compensation on, the chosen
-gap adds logical canvas pixels between neighboring tiles. For example, a
+Each tile covers 480 × 320 pixels. With bezel compensation on, the gap
+adds 0 to 160 logical canvas pixels between neighboring tiles. For example, a
 side-by-side pair with a 24 PX gap has a 984 × 320 canvas, with the right tile
 starting at X 504. Turning compensation off removes the gap while remembering
 its configured size.

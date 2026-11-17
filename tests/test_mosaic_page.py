@@ -104,7 +104,7 @@ def test_saved_mosaic_round_trips_through_the_page(tk_root, tmp_path):
     page.fill(host.studio.snapshot())
     page.radios["2x2"].invoke()
     page.slots[3].set("Right")
-    page.gap_scale.set(12)
+    page.gap_scale.set(90)
     page._save()
     assert host.acted is None
     assert host.studio.selected == {"Right"}
@@ -115,9 +115,9 @@ def test_saved_mosaic_round_trips_through_the_page(tk_root, tmp_path):
     page.saved_menu.invoke(0)
     assert page.layout.get() == "2x2"
     assert [slot.get() for slot in page.slots] == ["", "Left", "", "Right"]
-    assert page.compensate.get() and page.gap_scale.get() == 12
-    assert "972 × 652" in page.merged.cget("text")
-    assert "X 492-971 · Y 332-651" in _texts(host.tiles)
+    assert page.compensate.get() and page.gap_scale.get() == 90
+    assert "1050 × 730" in page.merged.cget("text")
+    assert "X 570-1049 · Y 410-729" in _texts(host.tiles)
 
     # Refreshing a draft preserves both holes and an unavailable saved assignment.
     snapshot = host.studio.snapshot()
