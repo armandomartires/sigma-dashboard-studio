@@ -1,4 +1,4 @@
-"""Flat, versioned compound widgets with ordinary independently bound elements."""
+"""Bounded, recursive compound widgets with independently bound leaf elements."""
 
 from copy import deepcopy
 from dataclasses import dataclass
@@ -10,14 +10,30 @@ import uuid
 TRANSIENT = {'history', 'history_max', 'secondary_history', 'secondary_value',
              'network_name', 'network_address', 'weather_live_location', 'weather_live_country',
              'weather_status', 'weather_updated'}
+MAX_DEPTH = 4
+MAX_CHILDREN = 32
+MAX_NODES = 1024
+
+
+def leaf_paths(widgets, path=()):
+    for widget in widgets:
+        if widget.get('kind') == 'COMPOUND':
+            yield from leaf_paths(widget['compound']['children'], path + (widget,))
+        else:
+            yield path + (widget,)
 
 
 def leaves(widgets):
+    for path in leaf_paths(widgets):
+        yield path[-1]
+
+
+def fresh_editor_ids(widgets):
+    """A copied definition gets independent navigation memory at every level."""
     for widget in widgets:
         if widget.get('kind') == 'COMPOUND':
-            yield from widget['compound']['children']
-        else:
-            yield widget
+            widget['editor_id'] = uuid.uuid4().hex
+            fresh_editor_ids(widget['compound']['children'])
 
 
 def layout_copy(widgets, *, signature=False):
@@ -37,8 +53,10 @@ def layout_copy(widgets, *, signature=False):
 
 def make_compound(items, ident, name='Compound'):
     from ax206_dashboard.arrange import bounds
-    if not items or len(items) > 32 or any(item['kind'] == 'COMPOUND' for item in items):
-        raise ValueError('Choose 1–32 ordinary widgets. Nested compounds are not supported.')
+    from ax206_dashboard.session import clean_widgets
+    if not items or len(items) > MAX_CHILDREN:
+        raise ValueError('Choose 1–32 widgets.')
+    clean_widgets(items)  # Reject malformed/cyclic input before copying it.
     x, y, w, h = bounds(items)
     children = deepcopy(items)
     for index, item in enumerate(children):
@@ -49,11 +67,13 @@ def make_compound(items, ident, name='Compound'):
             item['plugin'] = next((plugin.id for plugin in bundled_plugins()
                 if any(field.source == item['source'] for field in plugin.fields)), 'system-monitor'
                 if str(item['source']).startswith('/NET/') else 'unknown')
-    return dict(id=ident, editor_id=uuid.uuid4().hex, kind='COMPOUND', label=name, value='', unit='', source='', plugin='',
+    result = dict(id=ident, editor_id=uuid.uuid4().hex, kind='COMPOUND', label=name, value='', unit='', source='', plugin='',
                 x=x, y=y, w=w, h=h, accent='#e8ecef', refresh='1000MS', caution='', critical='',
                 style={'version': 1, 'padding': dict.fromkeys(('top', 'right', 'bottom', 'left'), 0),
                        'elements': {'label': {'visible': False}}},
                 compound={'version': 1, 'size': [w, h], 'children': children})
+    clean_widgets([result])
+    return result
 
 
 def qualified_readings(library):
@@ -92,7 +112,7 @@ def refresh_compounds(widgets, values, histories=None, numbers=None, *, qualifie
     for parent in widgets:
         if parent.get('kind') != 'COMPOUND':
             continue
-        for child in parent['compound']['children']:
+        for child in leaves(parent['compound']['children']):
             plugin, source = child.get('plugin', ''), child.get('source', '')
             if qualified is None:
                 local_values, local_histories, local_numbers = values, histories or {}, numbers or {}

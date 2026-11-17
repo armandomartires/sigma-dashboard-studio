@@ -2,7 +2,7 @@
 
 <!-- FILL: Status: proposed, accepted, superseded by ADR-NNNN, or deprecated. -->
 
-**Status**: accepted
+**Status**: accepted; flat-only scope superseded by [0005](0005-bounded-nested-compounds.md)
 **Date**: 2026-11-16
 **Sprint / task**: `S001_DisplayClient / S001.T053`
 

@@ -9,14 +9,20 @@ import re
 from ax206_dashboard.plugins import KINDS
 from ax206_dashboard.widget_style import clean_style
 from ax206_dashboard.compound_preferences import valid_editor_id
+from ax206_dashboard.compound import MAX_DEPTH, MAX_CHILDREN, MAX_NODES
 
 
-def clean_widgets(raw, *, _children=False):
-    if not isinstance(raw, list) or len(raw) > (32 if _children else 256):
-        raise ValueError('Dashboard must contain at most 256 widgets.')
+def clean_widgets(raw, *, _children=False, _depth=0, _budget=None):
+    if not isinstance(raw, list) or len(raw) > (MAX_CHILDREN if _children else 256):
+        raise ValueError('A compound may contain at most 32 elements; a dashboard at most 256 widgets.')
+    if _budget is None:
+        _budget = [0]
     widgets = []
     ids = set()
     for item in raw:
+        _budget[0] += 1
+        if _budget[0] > MAX_NODES:
+            raise ValueError('Dashboard may contain at most 1024 total elements.')
         if not isinstance(item, dict) or item.get('kind') not in KINDS:
             raise ValueError('Invalid saved widget.')
         widget = {}
@@ -29,8 +35,8 @@ def clean_widgets(raw, *, _children=False):
             raise ValueError('Saved widget IDs must be unique.')
         ids.add(widget['id'])
         widget['kind'] = item['kind']
-        if _children and widget['kind'] == 'COMPOUND':
-            raise ValueError('Nested compound widgets are not supported.')
+        if widget['kind'] == 'COMPOUND' and _depth >= MAX_DEPTH:
+            raise ValueError('Compounds may be nested at most four levels deep.')
         for key in ('x', 'y', 'w', 'h'):
             value = item.get(key)
             if isinstance(value, bool) or not isinstance(value, int) or not -4096 <= value <= 4096:
@@ -55,7 +61,7 @@ def clean_widgets(raw, *, _children=False):
             size = spec['size']
             if not isinstance(size, list) or len(size) != 2 or any(type(value) is not int or not 1 <= value <= 4096 for value in size):
                 raise ValueError('Invalid compound design size.')
-            children = clean_widgets(spec['children'], _children=True)
+            children = clean_widgets(spec['children'], _children=True, _depth=_depth + 1, _budget=_budget)
             for child in children:
                 if child['x'] < 0 or child['y'] < 0 or child['x'] + child['w'] > size[0] or child['y'] + child['h'] > size[1]:
                     raise ValueError('Compound elements must stay inside the design bounds.')
@@ -85,8 +91,6 @@ def clean_widgets(raw, *, _children=False):
                 raise ValueError('Invalid saved widget group.')
             widget['group'] = group
         widgets.append(widget)
-    if not _children and sum(1 + len(item.get('compound', {}).get('children', ())) for item in widgets) > 1024:
-        raise ValueError('Dashboard may contain at most 1024 total elements.')
     return widgets
 
 

@@ -69,7 +69,7 @@ def test_weather_context_and_missing_readings_affect_only_bound_element():
     assert cpu['value'] == '49' and weather['value'] == '—'
 
 
-@pytest.mark.parametrize('bad', ['version', 'bounds', 'size', 'duplicate_ids', 'nested', 'too_many', 'root_binding'])
+@pytest.mark.parametrize('bad', ['version', 'bounds', 'size', 'duplicate_ids', 'depth', 'too_many', 'root_binding'])
 def test_malformed_compounds_are_rejected(bad):
     widget = sample()
     spec = widget['compound']
@@ -77,7 +77,9 @@ def test_malformed_compounds_are_rejected(bad):
     elif bad == 'bounds': spec['children'][0]['x'] = -1
     elif bad == 'size': spec['size'][0] = True
     elif bad == 'duplicate_ids': spec['children'][1]['id'] = spec['children'][0]['id']
-    elif bad == 'nested': spec['children'] = [sample()]
+    elif bad == 'depth':
+        from tests.test_nested_compounds import nested
+        spec['children'] = [nested(4)]
     elif bad == 'too_many': spec['children'] = [dict(spec['children'][0], id=f'e{i}') for i in range(33)]
     elif bad == 'root_binding': widget['source'] = 'CPU LOAD %'
     with pytest.raises(ValueError):
@@ -215,7 +217,8 @@ def test_live_output_refreshes_nested_bindings_and_freezes_pushed_design():
     live.close()
 
 
-def test_data_sources_used_by_finds_nested_bindings_and_disabled_plugin_clears_value(tk_root, tmp_path):
+@pytest.mark.parametrize('levels', [1, 4])
+def test_data_sources_used_by_finds_nested_bindings_and_disabled_plugin_clears_value(tk_root, tmp_path, levels):
     import tkinter as tk
     from ax206_dashboard.plugins import PluginLibrary
     from ax206_dashboard.designer_page import DesignerPage
@@ -225,32 +228,39 @@ def test_data_sources_used_by_finds_nested_bindings_and_disabled_plugin_clears_v
     library = PluginLibrary(None, None)
     host = _host(tk_root, library)
     designer = host.designer_page = DesignerPage(tk.Frame(tk_root), host)
-    widget = sample()
-    widget['compound']['children'][0].update(source='CPU LOAD %', label='Processor')
+    from tests.test_nested_compounds import nested
+    from ax206_dashboard.compound import leaves
+    widget = nested(levels)
+    cpu = next(leaves([widget]))
+    cpu.update(source='CPU LOAD %', label='Processor')
+    prefix = ''.join(f'Level {level} / ' for level in reversed(range(1, levels)))
     designer.widgets = [widget]
     designer._choose({widget['id']}, widget['id'])
     page = SourcesPage(tk.Frame(tk_root), host, library, _Sampler())
     page.select('system-monitor', 'cpu-load')
-    assert page._used_widgets()[0]['label'] == 'CPU + Weather / Processor'
-    assert widget['compound']['children'][0]['value'] == '42'
+    assert page._used_widgets()[0]['label'] == prefix + 'CPU + Weather / Processor'
+    assert cpu['value'] == '42'
     page.select('weather', 'outdoor')
-    assert page._used_widgets()[0]['label'] == 'CPU + Weather / OUTDOOR'
+    assert page._used_widgets()[0]['label'] == prefix + 'CPU + Weather / OUTDOOR'
     library.set_enabled('system-monitor', False)
     page._push_designer()
-    assert widget['compound']['children'][0]['value'] == '—'
-    widget['compound']['children'][0].update(source='GPU LOAD %', label='CPU LOAD')
+    assert cpu['value'] == '—'
+    cpu.update(source='GPU LOAD %', label='CPU LOAD')
     page.select('system-monitor', 'cpu-load')
     assert not page._used_widgets()  # A custom label is not a source binding.
 
 
-def test_compound_survives_real_engine_restart_without_usb():
+@pytest.mark.parametrize('levels', [1, 4])
+def test_compound_survives_real_engine_restart_without_usb(levels):
     from ax206_dashboard.catalog import SavedDisplay
     from ax206_dashboard.engine_client import EngineClient
     from ax206_dashboard.plugins import PluginLibrary
     import time
     client = EngineClient(lambda: [SavedDisplay('Left', 'fake')], fake=True, watch=False)
     fields = PluginLibrary(None, None).view('system-monitor').fields
-    widget = sample()
+    from tests.test_nested_compounds import nested
+    from ax206_dashboard.compound import leaves
+    widget = nested(levels)
     def frame():
         deadline = time.monotonic() + 8
         while time.monotonic() < deadline:
@@ -267,7 +277,7 @@ def test_compound_survives_real_engine_restart_without_usb():
         client.restart()
         frame()
         assert client.targets['Left'] == original
-        assert original[0]['compound']['children'][1]['plugin'] == 'weather'
+        assert list(leaves(original))[1]['plugin'] == 'weather'
     finally:
         client.close()
 

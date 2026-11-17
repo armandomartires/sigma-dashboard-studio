@@ -645,16 +645,17 @@ class SourcesPage:
         except (KeyError, StopIteration):
             return []
         hits = []
-        from ax206_dashboard.compound import leaves
+        from ax206_dashboard.compound import leaf_paths
         for parent in page.widgets:
-            for widget in leaves([parent]):
+            for path in leaf_paths([parent]):
+                widget = path[-1]
                 same_source = item.field.source in (widget.get('source'), widget.get('secondary_source'))
                 if parent.get('kind') == 'COMPOUND':
                     same_source = same_source and widget.get('plugin') in ('', plugin_id,
                         'basic' if item.field.source == 'HOST NAME' and plugin_id == 'system-monitor' else plugin_id)
                 same_plugin = parent.get('kind') != 'COMPOUND' and widget.get("plugin") == plugin_id and widget.get("label") in (item.display, item.field.label)
                 if same_source or same_plugin:
-                    hits.append(dict(widget, label=f"{parent['label']} / {widget['label']}") if parent.get('kind') == 'COMPOUND' else widget)
+                    hits.append(dict(widget, label=' / '.join(node['label'] for node in path)) if parent.get('kind') == 'COMPOUND' else widget)
         return hits
 
     def _toggle_enabled(self) -> None:

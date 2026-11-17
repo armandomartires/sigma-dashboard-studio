@@ -1,13 +1,13 @@
 # Compound widgets
 
 A compound is one movable/resizable widget containing independently bound
-elements. Each element uses one of the existing READOUT, TEXT, GAUGE, METER,
+elements or other compounds. Ordinary elements use the existing READOUT, TEXT, GAUGE, METER,
 SPARKLINE or CLOCK presentations, including its own label, unit, accent,
 alignment, padding, text sizes and autofit choices.
 
 ## Create and edit
 
-- Select ordinary widgets in Designer (Shift-click or marquee), then choose
+- Select widgets in Designer (Shift-click or marquee), then choose
   **MAKE COMPOUND** beside the arrangement/group controls. Their relative
   geometry, bindings and appearance are retained; Undo restores the originals.
   This differs from a flat arrangement group: the compound has its own frame,
@@ -95,7 +95,7 @@ The settings cache retains the 512 most recently used compound pan records.
 New compounds have an editor identity that survives canvas/session saves,
 Save As, undo/redo and reopening. Inserting a saved widget or loading a template
 as an editable copy creates independent identities. Existing files without this
-metadata use a library/canvas/widget-ID key and are not modified merely by
+metadata use a library/canvas/ancestor-path/widget-ID key and are not modified merely by
 opening the editor; renaming/moving such an old canvas file changes that fallback
 key. Pan data stays in Studio settings and is included in settings import/export.
 
@@ -134,9 +134,26 @@ for old geometry or a closed editor are ignored. Editor overlays never save or
 render on a device. Apply remains one main-canvas undo step; Cancel discards all
 draft changes, including changes that were undone/redone locally.
 
-Nested compounds remain future work.
-Version 1 permits up to 32 ordinary elements in each compound, with up to 256
-top-level widgets and 1024 total nodes in a saved dashboard.
+Compounds can contain ordinary elements and other compounds. **NEW COMPOUND**
+opens an empty child draft; **MAKE COMPOUND** wraps the selected direct elements,
+including existing compounds, keeping their appearance and bindings. **ADD SAVED…**
+inserts an independent copy from the current widget library. Select a compound
+and choose **EDIT CONTENTS**, or double-click its frame in the preview, to edit
+its children. The header shows the full label path and current level.
+
+Each nested editor works in its own local coordinates with the same drag,
+resize, alignment, styles and navigation tools. Apply updates the parent draft
+as one local undo step and returns to it; Cancel discards that child's edits.
+Only the outer Apply changes the canvas, as one main undo step. Cancelling the
+outer editor also discards changes already applied to its drafts. Source/kind
+conversion controls are disabled on containers; edit their bound leaves instead.
+Zoom/grid/snap remain shared, and each container remembers its own pan position.
+
+Version 1 permits four compound levels (the outer compound counts as level one),
+32 direct children per compound, 256 top-level widgets and 1024 total nodes
+including all containers and leaves. A level-four compound can contain ordinary
+elements. Invalid structure/depth/count changes are rejected without changing
+the draft. Children remain independent copies, with no live links to saved definitions.
 
 ## Bindings and live output
 
@@ -156,7 +173,7 @@ Underlying providers retain their normal freshness/refresh policies.
 This adds composition, not new data-source readers. System Monitor, System Info
 hostname and Weather API use their existing providers. Catalog-only plugins
 remain unavailable until a provider supplies readings. Data sources > Used By
-lists nested bindings as `Compound label / Element label`.
+lists nested bindings as `Outer label / Inner label / Element label`.
 
 Designer, Preview and physical output share the same raster and compound layout.
 Push snapshots the entire tree; later content/style edits take effect on an
@@ -206,14 +223,17 @@ session autosaves; static text and layout/style edits still do.
 
 The parent has no plugin/source binding. IDs are unique within each contents
 list; child coordinates are local to `size`, whose dimensions are integers
-1–4096. Unsupported compound versions, nesting, duplicate IDs and out-of-bounds
-geometry are rejected. Saved `.widget.json` definitions use format
+1–4096. The same structure recurs for compound children. Unsupported versions,
+excess depth/count, duplicate sibling IDs and out-of-bounds geometry are rejected.
+Repeated IDs in different sibling lists are valid; cyclic structures are rejected.
+Saved `.widget.json` definitions use format
 `ax206-widget`, version 1, with `name` and one `widget` record. This is additive
 to the existing version-1 canvas/session formats; ordinary layouts keep their
-existing behavior. See ADR-0004 for the design rationale.
+existing behavior. See ADR-0004 and [ADR-0005](../.ai/decisions/0005-bounded-nested-compounds.md) for the design rationale.
+Earlier Studio versions reject nested compounds; flat files remain compatible.
 
 Compound parents may also carry an optional `editor_id`: 32 lowercase hexadecimal
-characters identifying the instance for editor preferences. New instances generate
-this identity; old records can omit it. It is preserved by layout persistence and
+characters identifying the instance for editor preferences. New instances and
+copied descendants generate this identity; old records can omit it. It is preserved by layout persistence and
 undo snapshots but excluded from layout/dirty/autosave signatures. It has no
 effect on rendering, bindings or the compound's version-1 contents record.

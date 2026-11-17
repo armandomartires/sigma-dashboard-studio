@@ -61,6 +61,7 @@ class CompoundCanvas(CompoundViewport):
         self.canvas.bind('<Button-1>', self.press)
         self.canvas.bind('<B1-Motion>', self.motion)
         self.canvas.bind('<ButtonRelease-1>', self.release)
+        self.canvas.bind('<Double-Button-1>', self.open_contents)
         self.canvas.bind('<Motion>', self.hover)
         self.canvas.bind('<Escape>', self.cancel)
         self.canvas.bind('<Control-a>', self.select_all)
@@ -169,6 +170,17 @@ class CompoundCanvas(CompoundViewport):
             self.canvas.coords(self.image_item, 0, 0)
             self.canvas.itemconfigure(self.image_item, image=self.photo)
         self.canvas.tag_lower(self.image_item)
+
+    def open_contents(self, event):
+        self.cancel()
+        x, y = self.to_design(event.x, event.y)
+        hit = next((item for item in reversed(self.editor.widgets) if
+            item['x'] <= x <= item['x'] + item['w'] and item['y'] <= y <= item['y'] + item['h']), None)
+        if hit is not None and hit['kind'] == 'COMPOUND':
+            self.editor._choose({hit['id']}, hit['id'])
+            self.editor._redraw()
+            self.editor.edit_contents()
+        return 'break'
 
     def press(self, event):
         self.editor._commit_pending()

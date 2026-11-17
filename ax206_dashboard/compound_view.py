@@ -32,6 +32,10 @@ class CompoundViewport:
             entry = getattr(owner, 'canvas_entry', None)
             scope = (str(owner.canvas_library().saved.parent.resolve()),
                      str(entry.path.resolve()) if entry is not None else getattr(owner, 'canvas_name', 'Untitled'))
+        ancestor = getattr(self.editor, 'parent_editor', None)
+        while ancestor is not None and scope:
+            scope += (ancestor.draft['id'],)
+            ancestor = ancestor.parent_editor
         self.pan_key = compound_pan_key(self.editor.draft, scope)
         pans = clean_pan_positions(getattr(settings, 'compound_editor_pans', getattr(self.editor.shell, '_compound_editor_pans', {})))
         if self.pan_key in pans:

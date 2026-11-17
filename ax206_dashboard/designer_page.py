@@ -1233,7 +1233,7 @@ class DesignerPage:
         self.group_button.configure(state='normal' if count >= 2 else 'disabled')
         grouped = any(item.get('group') for item in self.widgets if item['id'] in self.selection)
         self.ungroup_button.configure(state='normal' if grouped else 'disabled')
-        can_combine = 1 <= len(self.selection) <= 32 and all(item['kind'] != 'COMPOUND' for item in self.widgets if item['id'] in self.selection)
+        can_combine = 1 <= len(self.selection) <= 32
         self.compound_button.configure(state='normal' if self._can_edit() and can_combine else 'disabled')
         self._arrange_help()
 
@@ -1281,7 +1281,7 @@ class DesignerPage:
         items = [widget for widget in self.widgets if widget['id'] in ids]
         try:
             compound = make_compound(items, self._next_id())
-            clean_widgets([compound])
+            clean_widgets([widget for widget in self.widgets if widget['id'] not in ids] + [compound])
         except ValueError as exc:
             messagebox.showerror('Could not make compound', str(exc), parent=self.canvas.winfo_toplevel())
             return None
@@ -1297,8 +1297,11 @@ class DesignerPage:
         from copy import deepcopy
         widget = deepcopy(widget)
         widget['id'] = self._next_id()
-        if not preserve_editor_id or 'editor_id' not in widget:
-            widget['editor_id'] = uuid.uuid4().hex
+        if not preserve_editor_id:
+            from ax206_dashboard.compound import fresh_editor_ids
+            fresh_editor_ids([widget])
+        from ax206_dashboard.session import clean_widgets
+        clean_widgets(self.widgets + [widget])
         x, y = self._free_slot()
         widget['x'], widget['y'] = max(0, min(DESIGN_W - widget['w'], x)), max(0, min(DESIGN_H - widget['h'], y))
         self.widgets.append(widget)
@@ -1500,9 +1503,8 @@ class DesignerPage:
                 return False
         self.widgets = document['widgets']
         if entry.template:
-            for widget in self.widgets:
-                if widget['kind'] == 'COMPOUND':
-                    widget['editor_id'] = uuid.uuid4().hex
+            from ax206_dashboard.compound import fresh_editor_ids
+            fresh_editor_ids(self.widgets)
         self.history.reset()
         self.selected = document['selected']
         self._choose({self.selected} if self.selected else set(), self.selected)
