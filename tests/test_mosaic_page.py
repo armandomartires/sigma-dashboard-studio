@@ -32,6 +32,10 @@ def _host(root):
         def _push_mosaic(self, arrangement, revision, *, widgets=None, excluded=()):
             self.pushed = arrangement.displays, revision
 
+        def _retry_mosaic(self, name, revision):
+            self.retried = name
+            return {"revision": revision, "results": {}, "active": ["Left"], "pending": [name]}
+
         def _stop_live(self):
             self.page.stop_updates()
 
@@ -142,6 +146,15 @@ def test_mosaic_draft_changes_do_not_hide_pushed_slices(tk_root):
     failure = {"revision": 1, "results": {"Right": "USB disconnected"}, "active": ["Left"]}
     page.apply_live_update(failure)
     assert {"Right", "FAILED", "USB disconnected"} <= set(_texts(host.tiles))
+
+    block = host.tiles.winfo_children()[1]
+    retry = next(widget for widget in block.winfo_children()
+                 if widget.winfo_class() == "Button" and widget.cget("text") == "RETRY")
+    retry.invoke()
+    assert host.retried == "Right"
+    page.apply_live_update(failure)
+    assert {"LIVE", "RETRYING", "X 504-983 · Y 0-319"} <= set(_texts(host.tiles))
+    assert "PUSH TO APPLY" in page.push_status.cget("text")
 
     page.push.invoke()
     page.apply_live_update(failure)

@@ -101,7 +101,9 @@ def serve(input_stream, output_stream, *, fake=False):
                     elif op == 'mosaic':
                         arrangement = MosaicArrangement.from_record(command['arrangement'])
                         live.start_mosaic(arrangement, command['widgets'], command['panels'],
-                                          command['revision'], command.get('excluded', ()))
+                                          command['revision'], command.get('excluded', ()), command.get('retrying', ()))
+                    elif op == 'retry_mosaic':
+                        live.retry_mosaic(command['name'], command['panel'], command['revision'])
                     elif op == 'scan':
                         result = [] if fake else [asdict(row) for row in list_attached_panels()]
                     elif op == 'show':

@@ -45,6 +45,39 @@ def test_real_engine_restarts_and_retains_active_design():
     assert client.process.poll() is not None
 
 
+def test_real_engine_can_retry_a_fully_failed_mosaic_after_engine_restart():
+    from dataclasses import asdict
+
+    from ax206_dashboard.mosaic import MosaicArrangement
+
+    panel = SavedDisplay('Right', 'right')
+    client = EngineClient(lambda: [panel], watch=False, fake=True)
+
+    def wait_until(predicate):
+        deadline = time.monotonic() + 8
+        while time.monotonic() < deadline:
+            client.tick([])
+            update = client.mosaic_update
+            if update is not None and predicate(update):
+                return update
+            time.sleep(.05)
+        raise AssertionError('Mosaic retry timed out')
+
+    try:
+        client.start_mosaic(MosaicArrangement('2x1', ('', 'Right')), default_widgets(), {}, revision=1)
+        wait_until(lambda update: update['results'].get('Right'))
+        assert client.mosaic_session() is None
+        client.restart()
+        update = client.retry_mosaic('Right', asdict(panel), revision=2)
+        assert update['pending'] == ['Right'] and update['active'] == []
+        update = wait_until(lambda update: update['active'] == ['Right'])
+        assert update['revision'] == 2 and update['pending'] == [] and update['results']['Right'] is None
+        client.stop()
+        assert client.mosaic_update is None
+    finally:
+        client.close()
+
+
 def test_real_engine_replays_live_mosaic_and_keeps_unrelated_refreshes():
     from dataclasses import asdict
 

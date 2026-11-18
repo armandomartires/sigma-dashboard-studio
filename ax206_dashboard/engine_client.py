@@ -93,7 +93,8 @@ class EngineClient:
             self._panels[name] = panel
             self._write({'op': 'start', 'panel': panel, 'widgets': widgets})
         if self._mosaic is not None:
-            self._write(self._mosaic)
+            update = self.mosaic_update or {}
+            self._write({**self._mosaic, 'retrying': update.get('pending', ())})
 
     def _panel(self, name):
         return asdict(next(panel for panel in self.panel_provider() if panel.name == name))
@@ -154,6 +155,14 @@ class EngineClient:
             panel = self._mosaic['panels'].get(name)
             if panel and panel['orientation'] in LANDSCAPE_ORIENTATIONS and name not in self._mosaic['excluded']:
                 self._mosaic['excluded'].append(name)
+            update = self.mosaic_update
+            if update:
+                self.mosaic_update = {
+                    **update,
+                    'active': [target for target in update['active'] if target != name],
+                    'pending': [target for target in update.get('pending', ()) if target != name],
+                    'results': {target: error for target, error in update['results'].items() if target != name},
+                }
 
     def stop(self):
         self.targets.clear()
@@ -304,20 +313,38 @@ class EngineClient:
             return None
         return {'widgets': mosaic['widgets'], 'excluded': mosaic['excluded']}
 
+    def retry_mosaic(self, name, panel, revision):
+        mosaic, update = self._mosaic, self.mosaic_update
+        if mosaic is None or update is None or not update['results'].get(name):
+            raise ValueError('This Mosaic slice is no longer available to retry.')
+        if name in self.targets:
+            raise ValueError('This panel has a Designer stream. Push Mosaic to take it back.')
+        if panel['orientation'] not in LANDSCAPE_ORIENTATIONS:
+            raise ValueError('Retry requires a landscape orientation.')
+        if self.process.poll() is None:
+            self._write({'op': 'retry_mosaic', 'name': name, 'panel': panel, 'revision': revision})
+        mosaic['revision'] = revision
+        mosaic['panels'][name] = deepcopy(panel)
+        results = {target: value for target, value in update['results'].items() if target != name}
+        self.mosaic_update = {**update, 'revision': revision, 'results': results,
+                              'pending': sorted({*update.get('pending', ()), name})}
+        return self.mosaic_update
+
     def _accept_mosaic(self, event):
         mosaic = self._mosaic
         if mosaic is None or mosaic['revision'] != event['revision']:
             return
         # A locally requested Designer handoff can precede older events in the pipe.
-        requested = set(mosaic['excluded']) - set(event['excluded'])
-        active = set(event['active']) - requested
+        retrying = set(self.mosaic_update.get('pending', ())) if self.mosaic_update else set()
+        requested = set(mosaic['excluded']) - set(event['excluded']) - retrying
+        active = set(event['active']) - requested - self.targets.keys()
+        pending = set(event.get('pending', ())) - self.targets.keys()
         previous = self.mosaic_update['results'] if self.mosaic_update else {}
-        results = {name: error for name, error in previous.items() if error is not None}
-        results.update({name: error for name, error in event['results'].items() if name not in requested})
+        results = {name: error for name, error in previous.items() if error is not None and name not in self.targets}
+        results.update({name: error for name, error in event['results'].items()
+                        if name not in requested and name not in self.targets})
         mosaic['excluded'] = sorted(requested | set(event['excluded']))
-        self.mosaic_update = {**event, 'active': sorted(active), 'results': results}
-        if not active:
-            self._mosaic = None
+        self.mosaic_update = {**event, 'active': sorted(active), 'pending': sorted(pending), 'results': results}
 
     def present(self, panel, *, text):
         self.request('present', panel=asdict(panel), text=text)

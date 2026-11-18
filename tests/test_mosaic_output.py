@@ -235,3 +235,68 @@ def test_live_panel_ownership_handoffs_drain_the_previous_writer(monkeypatch):
         old_done.set()
         mosaic_done.set()
         live.close()
+
+
+def test_retry_failed_slice_keeps_healthy_frames_moving(monkeypatch):
+    from ax206_dashboard import render
+
+    started, release = threading.Event(), threading.Event()
+    now = 0
+    writes = []
+    right_attempt = 0
+
+    def raster(widgets, width, height):
+        assert widgets[0]['label'] == 'Pushed' and (width, height) == (1062, 320)
+        return (b'\xf8\0' * 480 + b'\xff\xff' * 102 + b'\0\x1f' * 480) * height
+
+    def show(key, pixels):
+        nonlocal right_attempt
+        assert pixels[:2] == (b'\xf8\0' if key == 'left' else b'\0\x1f')
+        writes.append(key)
+        if key == 'right':
+            right_attempt += 1
+            if right_attempt == 2:
+                started.set()
+                assert release.wait(5)
+            if right_attempt < 3:
+                raise OSError('Disconnected')
+
+    monkeypatch.setattr(render, 'render_dashboard', raster)
+    live = LiveDashboards(lambda *_: None, clock=lambda: now, show_mosaic=show)
+    panels = {name: asdict(SavedDisplay(name, name.lower(), backlight=100)) for name in ('Left', 'Right')}
+    draft = [{'label': 'Pushed'}]
+    arrangement = MosaicArrangement('2x1', ('Left', 'Right'), bezel_gap=102)
+    try:
+        live.start_mosaic(arrangement, draft, panels, revision=1)
+        draft[0]['label'] = 'Unpushed'
+        live.tick([])
+        live._mosaic_worker.join(3)
+        live.tick([])
+        assert live.mosaic_update['results']['Right'] == 'Disconnected'
+        update = live.retry_mosaic('Right', panels['Right'], revision=2)
+        assert update['active'] == ['Left'] and update['pending'] == ['Right']
+        live.tick([])
+        assert started.wait(3)
+        now = 1
+        live.tick([])
+        live._mosaic_worker.join(3)
+        live.tick([])
+        assert writes == ['left', 'right', 'right', 'left']
+        assert live.mosaic_update['pending'] == ['Right']
+        release.set()
+        live._retry_workers['Right'].join(3)
+        live.tick([])
+        assert live.mosaic_update['results']['Right'] == 'Disconnected'
+        live.retry_mosaic('Right', panels['Right'], revision=3)
+        live.tick([])
+        live._retry_workers['Right'].join(3)
+        live.tick([])
+        assert live.mosaic_update['active'] == ['Left', 'Right']
+        assert live.mosaic_session()['excluded'] == []
+        now = 2
+        live.tick([])
+        live._mosaic_worker.join(3)
+        assert writes[-2:] == ['left', 'right']
+    finally:
+        release.set()
+        live.close()

@@ -760,6 +760,17 @@ class StudioWindow:
         self.status.configure(text="Mosaic live updates started.")
         return None
 
+    def _retry_mosaic(self, name, revision):
+        panel = next((item for item in self.studio.desk.store.displays if item.name == name), None)
+        if panel is None:
+            self.status.configure(text=f"{name} is no longer a saved display.")
+            return None
+        try:
+            return self.live_dashboards.retry_mosaic(name, asdict(panel), revision)
+        except (OSError, RuntimeError, ValueError) as exc:
+            self.status.configure(text=f"Could not retry {name}: {exc}")
+            return None
+
     def _save_mosaic(self) -> None:
         log.debug("save mosaic %s", self.mosaic_name.get())
         self._act(self.studio.save_mosaic(self.mosaic_name.get()))

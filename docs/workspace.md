@@ -103,8 +103,10 @@ or Designer layout differs from the last Push. Live readings do not trigger
 the message. **Pushed Slices** keeps showing the current panel statuses and
 the coordinates from the last Push while you edit the preview.
 
-A busy Mosaic skips ticks. A disconnected or failed tile stops independently,
-and **Push** retries it. Push again to apply editing or arrangement changes.
+A busy Mosaic skips ticks. Use **Retry** under a failed panel in **Pushed Slices**
+to resend its last pushed slice. Other panels keep updating while it retries.
+After an accepted frame the panel rejoins the live stream. Push again to apply
+editing or arrangement changes.
 Mosaic takes over its assigned landscape panels after existing Designer writes
 finish. A Designer Push takes back its selected panel. Other panels keep
 refreshing. **Stop Updates** stops Mosaic and Designer streams, leaving the

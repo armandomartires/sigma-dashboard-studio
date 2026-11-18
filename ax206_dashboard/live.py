@@ -31,6 +31,7 @@ class _MosaicTarget:
     inflight: tuple
     excluded: set
     results: dict = field(default_factory=dict)
+    pending: set = field(default_factory=set)
     cancelled: threading.Event = field(default_factory=threading.Event)
     due: float = 0
 
@@ -54,11 +55,14 @@ class LiveDashboards:
         self._mosaic_worker = None
         self._mosaic_busy = set()
         self._mosaic_results = queue.SimpleQueue()
+        self._retry_workers = {}
+        self._retry_results = queue.SimpleQueue()
 
     def start(self, name: str, widgets: list[dict]) -> None:
         mosaic = self._mosaic
-        if mosaic is not None and name in mosaic.names():
+        if mosaic is not None and (name in mosaic.names() or name in mosaic.pending or name in mosaic.results):
             mosaic.excluded.add(name)
+            mosaic.pending.discard(name)
             mosaic.results.pop(name, None)
             self._publish_mosaic(mosaic)
         previous = self.targets.get(name)
@@ -74,13 +78,29 @@ class LiveDashboards:
         self._cancel_mosaic()
         self.mosaic_update = None
 
-    def start_mosaic(self, arrangement, widgets, panels, revision, excluded=()) -> None:
+    def start_mosaic(self, arrangement, widgets, panels, revision, excluded=(), retrying=()) -> None:
         self._cancel_mosaic()
         mosaic = _MosaicTarget(arrangement, deepcopy(widgets), deepcopy(panels), revision,
                                self.sampler_factory(), (), set(excluded))
         mosaic.inflight = self.stop_targets(mosaic.names())
+        mosaic.pending.update(mosaic.excluded.intersection(retrying))
         self._mosaic = mosaic
         self.mosaic_update = None
+
+    def retry_mosaic(self, name, panel, revision):
+        mosaic = self._mosaic
+        if mosaic is None or name not in mosaic.arrangement.displays or name not in mosaic.excluded:
+            raise ValueError('This Mosaic slice is no longer available to retry.')
+        if name in self.targets:
+            raise ValueError('This panel has a Designer stream. Push Mosaic to take it back.')
+        if name in mosaic.pending or panel['orientation'] not in LANDSCAPE_ORIENTATIONS:
+            raise ValueError('Retry requires a failed Mosaic slice with a landscape orientation.')
+        mosaic.revision = revision
+        mosaic.panels[name] = deepcopy(panel)
+        mosaic.results.pop(name, None)
+        mosaic.pending.add(name)
+        self._publish_mosaic(mosaic)
+        return self.mosaic_update
 
     def mosaic_session(self):
         mosaic = self._mosaic
@@ -95,10 +115,42 @@ class LiveDashboards:
 
     def _publish_mosaic(self, mosaic):
         names = mosaic.names()
-        self.mosaic_update = {'revision': mosaic.revision, 'active': sorted(names),
-                              'results': dict(mosaic.results), 'excluded': sorted(mosaic.excluded)}
+        self.mosaic_update = {'revision': mosaic.revision, 'active': sorted(names - self._retry_workers.keys()),
+                              'results': dict(mosaic.results), 'excluded': sorted(mosaic.excluded),
+                              'pending': sorted(mosaic.pending)}
         if not names:
-            self._cancel_mosaic()
+            mosaic.due = float('inf')
+
+    def _tick_retries(self, fields):
+        while not self._retry_results.empty():
+            mosaic, name, error = self._retry_results.get_nowait()
+            self._retry_workers.pop(name)
+            if mosaic is self._mosaic and name in mosaic.pending:
+                mosaic.pending.remove(name)
+                mosaic.results[name] = error
+                if error is None:
+                    if not mosaic.names():
+                        mosaic.due = self.clock() + 1
+                    mosaic.excluded.remove(name)
+                self._publish_mosaic(mosaic)
+        mosaic = self._mosaic
+        if mosaic is None:
+            return
+        for name in mosaic.pending - self._retry_workers.keys() - self._mosaic_busy:
+            arrangement = replace(mosaic.arrangement, slots=tuple(
+                slot if slot == name else '' for slot in mosaic.arrangement.slots
+            ))
+            inflight = (self.workers[name],) if name in self.workers else ()
+            worker = threading.Thread(target=self._send_retry,
+                args=(mosaic, name, arrangement, mosaic.panels[name], tuple(fields), inflight),
+                daemon=True,
+            )
+            self._retry_workers[name] = worker
+            worker.start()
+
+    def _send_retry(self, mosaic, name, arrangement, panel, fields, inflight):
+        results = self._render_mosaic(mosaic, arrangement, {name: panel}, fields, inflight)
+        self._retry_results.put((mosaic, name, results.get(name, 'Retry cancelled.')))
 
     def _tick_mosaic(self, fields, now):
         if self._mosaic_worker is not None:
@@ -118,9 +170,10 @@ class LiveDashboards:
         if mosaic is None or now < mosaic.due:
             return
         mosaic.due = now + 1
-        slots = tuple('' if name in mosaic.excluded else name for name in mosaic.arrangement.slots)
+        omitted = mosaic.excluded | self._retry_workers.keys()
+        slots = tuple('' if name in omitted else name for name in mosaic.arrangement.slots)
         arrangement = replace(mosaic.arrangement, slots=slots)
-        self._mosaic_busy = mosaic.names()
+        self._mosaic_busy = mosaic.names() - self._retry_workers.keys()
         self._mosaic_worker = threading.Thread(
             target=self._send_mosaic, args=(mosaic, arrangement, tuple(fields), mosaic.inflight), daemon=True,
         )
@@ -128,14 +181,19 @@ class LiveDashboards:
         self._mosaic_worker.start()
 
     def _send_mosaic(self, mosaic, arrangement, fields, inflight):
+        results = self._render_mosaic(mosaic, arrangement, mosaic.panels, fields, inflight, mosaic.sampler)
+        self._mosaic_results.put((mosaic, results))
+
+    def _render_mosaic(self, mosaic, arrangement, panels, fields, inflight, sampler=None):
         try:
             widgets = deepcopy(mosaic.widgets)
-            refresh_widgets(widgets, fields, mosaic.sampler)
-            results = push_mosaic(arrangement, widgets, mosaic.panels, self.show_mosaic,
-                                  inflight=inflight, cancelled=mosaic.cancelled)
+            if sampler is None:
+                sampler = self.sampler_factory()
+            refresh_widgets(widgets, fields, sampler)
+            return push_mosaic(arrangement, widgets, panels, self.show_mosaic,
+                               inflight=inflight, cancelled=mosaic.cancelled)
         except Exception as exc:
-            results = dict.fromkeys(arrangement.displays, str(exc) or type(exc).__name__)
-        self._mosaic_results.put((mosaic, results))
+            return dict.fromkeys(arrangement.displays, str(exc) or type(exc).__name__)
 
     def stop_targets(self, names) -> tuple[threading.Thread, ...]:
         """Stop scheduling these streams and return writes still in flight."""
@@ -153,6 +211,8 @@ class LiveDashboards:
             worker.join(max(0, deadline - time.monotonic()))
         if self._mosaic_worker is not None:
             self._mosaic_worker.join(max(0, deadline - time.monotonic()))
+        for worker in self._retry_workers.values():
+            worker.join(max(0, deadline - time.monotonic()))
 
     def tick(self, fields, *, blocked=()) -> list[tuple]:
         """Called on the UI thread. Workers never access Tk or the plugin library."""
@@ -166,9 +226,10 @@ class LiveDashboards:
                 del self.targets[name]
             updates.append((name, error, readings, values))
         now = self.clock()
+        self._tick_retries(fields)
         self._tick_mosaic(fields, now)
         mosaic_names = self._mosaic.names() if self._mosaic is not None else set()
-        blocked = set(blocked) | mosaic_names | self._mosaic_busy
+        blocked = set(blocked) | mosaic_names | self._mosaic_busy | self._retry_workers.keys()
         self.workers = {name: worker for name, worker in self.workers.items() if worker.is_alive()}
         for name, target in list(self.targets.items()):
             if name in blocked or name in self.workers or target.busy or now < target.due:

@@ -314,6 +314,13 @@ class MosaicPage:
         self._draw_slices()
         self._update_push_status()
 
+    def _retry(self, name) -> None:
+        revision = self._revision + 1
+        update = self.shell._retry_mosaic(name, revision)
+        if update is not None:
+            self._revision = revision
+            self.apply_live_update(update)
+
     def session_state(self, active):
         if active is not None and self._live_arrangement is not None:
             return {'arrangement': self._live_arrangement.record(self._live_name), 'active': active}
@@ -332,7 +339,8 @@ class MosaicPage:
             return
         self._live_update = update
         count = len(update['active'])
-        self.live_status.configure(text=f"LIVE · {count}" if count else "STOPPED")
+        self.live_status.configure(text=f"LIVE · {count}" if count else
+                                   ("RETRYING" if update.get('pending') else "STOPPED"))
         self._draw_slices()
 
     def stop_updates(self):
@@ -491,6 +499,7 @@ class MosaicPage:
         update = self._live_update
         results = update['results'] if update else {}
         active = update['active'] if update else ()
+        pending = update.get('pending', ()) if update else ()
         for index, name in enumerate(arrangement.slots):
             if not name:
                 continue
@@ -502,7 +511,9 @@ class MosaicPage:
             top.pack(fill="x")
             tk.Label(top, text=name, bg=self.p.surface, fg=self.p.text1, font=NAV).pack(side="left")
             error = results.get(name)
-            if error:
+            if name in pending:
+                state = "RETRYING"
+            elif error:
                 state = "FAILED"
             elif name in active:
                 state = "LIVE"
@@ -523,6 +534,9 @@ class MosaicPage:
             if error:
                 tk.Label(block, text=error, bg=self.p.surface, fg=self.p.amber, wraplength=180,
                          justify="left", font=DATA).pack(anchor="w")
+                self.shell._button(block, "RETRY", lambda n=name: self._retry(n), small=True).pack(
+                    anchor="w", pady=(4, 0),
+                )
 
     def _ensure_slots(self) -> None:
         while len(self.slots) < self._count():
