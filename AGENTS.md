@@ -49,6 +49,8 @@ Named text elements support saved Align/V Align overrides with Inherit in Inspec
 
 Mosaic can save and reopen supported AX206 grid arrangements with ordered tile assignments, empty slots and bezel settings. Its canvas and slice coordinates include the compensated seam gap. See docs/workspace.md.
 
+Mosaic flags unapplied preview changes until Push or revert. Pushed Slices shows the last pushed coordinates and each panel's output status while editing. Sensor refreshes do not trigger the preview warning. See docs/workspace.md.
+
 ## Environment
 
 The only tier is this workstation. Secrets live in a local `.env` (`secrets.conf`).

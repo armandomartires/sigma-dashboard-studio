@@ -212,6 +212,7 @@ def test_studio_restart_restores_calibrated_mosaic_and_pushed_widgets(tk_root, t
                 assert active is None
             else:
                 assert active['widgets'][0]['label'] == 'LAST PUSHED LAYOUT'
+                assert 'PUSH TO APPLY' in restored.mosaic_page.push_status.cget('text')
                 assert active['excluded'] == (['Right'] if restart_mode == 'designer-handoff' else [])
                 assert set(restored.live_dashboards.targets) == ({'Right'} if restart_mode == 'designer-handoff' else set())
     finally:

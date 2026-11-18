@@ -6,6 +6,7 @@ import tkinter as tk
 
 from PIL import Image, ImageDraw, ImageTk
 
+from ax206_dashboard.compound import layout_copy
 from ax206_dashboard.mosaic import DEFAULT_BEZEL, LAYOUTS, MAX_BEZEL, MosaicArrangement
 from ax206_dashboard.present import PHYSICAL_HEIGHT, PHYSICAL_WIDTH
 from ax206_dashboard.settings_ui import CountSlider
@@ -27,6 +28,7 @@ class MosaicPage:
         self._revision = 0
         self._live_arrangement = None
         self._live_name = None
+        self._pushed_layout = None
         self._live_update = None
         self._visible = False
         self._preview_size = None
@@ -93,6 +95,8 @@ class MosaicPage:
         self.custom_mark = _chip(chips, self.p, "CUSTOM", self.p.text2)
         self.scale_label = tk.Label(chips, bg=self.p.surface, fg=self.p.text3, font=DATA)
         self.scale_label.pack(side="right")
+        self.push_status = tk.Label(centre, bg=self.p.surface, font=DATA, anchor="w")
+        self.push_status.pack(fill="x", padx=12)
         self.canvas = tk.Canvas(centre, bg=self.p.void, highlightthickness=0, width=400, height=250)
         self.canvas.pack(fill="both", expand=True, padx=12, pady=4)
         self.canvas.bind("<Configure>", lambda _event: self._draw_preview())
@@ -108,7 +112,8 @@ class MosaicPage:
         right.pack(side="left", fill="y")
         rhead = tk.Frame(right, bg=self.p.surface)
         rhead.pack(fill="x", padx=12, pady=(12, 0))
-        tk.Label(rhead, text="SLICES", bg=self.p.surface, fg=self.p.text1, font=NAV).pack(side="left")
+        self.slices_title = tk.Label(rhead, text="SLICES", bg=self.p.surface, fg=self.p.text1, font=NAV)
+        self.slices_title.pack(side="left")
         self.live_status = tk.Label(rhead, text="STOPPED", bg=self.p.surface, fg=self.p.text3, font=DATA)
         self.live_status.pack(side="right", padx=(12, 0))
         self.shell.tiles = tk.Frame(right, bg=self.p.surface)
@@ -301,9 +306,13 @@ class MosaicPage:
         self._revision = revision
         self._live_arrangement = arrangement
         self._live_name = self.shell.mosaic_name.get()
+        if widgets is None:
+            widgets = self.shell.designer_page.widgets
+        self._pushed_layout = layout_copy(widgets, signature=True)
         self._live_update = None
         self.live_status.configure(text="STARTING")
         self._draw_slices()
+        self._update_push_status()
 
     def session_state(self, active):
         if active is not None and self._live_arrangement is not None:
@@ -319,7 +328,7 @@ class MosaicPage:
 
     def apply_live_update(self, update):
         if (self._live_arrangement is None or update['revision'] != self._revision
-                or update is self._live_update):
+                or update == self._live_update):
             return
         self._live_update = update
         count = len(update['active'])
@@ -329,8 +338,10 @@ class MosaicPage:
     def stop_updates(self):
         self._live_arrangement = self._live_update = None
         self._live_name = None
+        self._pushed_layout = None
         self.live_status.configure(text="STOPPED")
         self._draw_slices()
+        self._update_push_status()
 
     def _relayout(self) -> None:
         self._ensure_slots()
@@ -349,10 +360,26 @@ class MosaicPage:
                             state="normal" if count else "disabled")
         self.assign_count.configure(text=f"{self._count():02d}")
         self._paint_bezel_toggle()
+        self._update_push_status()
         if self.custom:
             self.custom_mark.pack(side="left", padx=8)
         else:
             self.custom_mark.pack_forget()
+
+    def _update_push_status(self) -> None:
+        draft = self._arrangement()
+        pushed = self._live_arrangement
+        if pushed is None:
+            label = "PUSH TO START LIVE OUTPUT" if draft.displays else "ASSIGN A DISPLAY TO PUSH"
+            ink = self.p.text3
+        elif (
+            (draft.layout, draft.slots, draft.gap) != (pushed.layout, pushed.slots, pushed.gap)
+            or layout_copy(self.shell.designer_page.widgets, signature=True) != self._pushed_layout
+        ):
+            label, ink = "UNAPPLIED CHANGES · PUSH TO APPLY", self.p.amber
+        else:
+            label, ink = "PREVIEW MATCHES LAST PUSH", self.p.text3
+        self.push_status.configure(text=label, fg=ink)
 
     def _paint_bezel_toggle(self) -> None:
         on = self.compensate.get()
@@ -371,6 +398,7 @@ class MosaicPage:
     def refresh_preview(self) -> None:
         if not self._visible:
             return
+        self._update_push_status()
         size = self._arrangement().size
         if size != self._preview_size:
             self._preview_size = size
@@ -457,9 +485,10 @@ class MosaicPage:
         host = self.shell.tiles
         for child in host.winfo_children():
             child.destroy()
-        arrangement = self._arrangement()
-        pushed = self._live_arrangement == arrangement
-        update = self._live_update if pushed else None
+        pushed = self._live_arrangement
+        arrangement = pushed or self._arrangement()
+        self.slices_title.configure(text="PUSHED SLICES" if pushed is not None else "SLICES")
+        update = self._live_update
         results = update['results'] if update else {}
         active = update['active'] if update else ()
         for index, name in enumerate(arrangement.slots):
@@ -477,8 +506,8 @@ class MosaicPage:
                 state = "FAILED"
             elif name in active:
                 state = "LIVE"
-            elif pushed and update is None:
-                state = "STARTING"
+            elif pushed is not None:
+                state = "STARTING" if update is None else "INACTIVE"
             else:
                 state = "READY" if present else "OFFLINE"
             tk.Label(top, text=state, bg=self.p.surface,

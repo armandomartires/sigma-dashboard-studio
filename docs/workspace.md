@@ -98,6 +98,11 @@ its own 480 × 320 crop. Artwork under a compensated gap is skipped. Slices use
 the pushed brightness and landscape orientation. Portrait panels require a
 landscape setting for this grid.
 
+The preview shows **Unapplied changes · Push to apply** when its arrangement
+or Designer layout differs from the last Push. Live readings do not trigger
+the message. **Pushed Slices** keeps showing the current panel statuses and
+the coordinates from the last Push while you edit the preview.
+
 A busy Mosaic skips ticks. A disconnected or failed tile stops independently,
 and **Push** retries it. Push again to apply editing or arrangement changes.
 Mosaic takes over its assigned landscape panels after existing Designer writes

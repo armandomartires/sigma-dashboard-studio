@@ -967,6 +967,7 @@ class StudioWindow:
         self._retint(self.root)
         self.designer_page._paint_view_toggles()
         self.mosaic_page._paint_bezel_toggle()
+        self.mosaic_page._update_push_status()
         self.mosaic_page.gap_scale.apply_palette(new)
         self._paint_chrome()
         self.settings_page.apply_palette(new)

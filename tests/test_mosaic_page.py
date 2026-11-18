@@ -14,6 +14,8 @@ def _texts(widget) -> list[str]:
 
 
 def _host(root):
+    from types import SimpleNamespace
+
     from ax206_dashboard.shell import StudioWindow
 
     class Host:
@@ -22,6 +24,7 @@ def _host(root):
             self.p = palette_for("dark")
             self.shown = None
             self.pushed = False
+            self.designer_page = SimpleNamespace(widgets=[])
 
         def show(self, page: str) -> None:
             self.shown = page
@@ -97,6 +100,54 @@ def test_mosaic_page_matches_the_mockup_and_assigns_panels(tk_root) -> None:
     page.bezel_toggle.invoke()
     assert "1062 × 320" in page.merged.cget("text")
     assert "X 582-1061 · Y 0-319" in _texts(host.tiles)
+
+
+def test_mosaic_draft_changes_do_not_hide_pushed_slices(tk_root):
+    import tkinter as tk
+    from types import SimpleNamespace
+
+    from ax206_dashboard.mosaic_page import MosaicPage
+
+    host = _host(tk_root)
+    host.frame_renderer = SimpleNamespace(request=lambda *_args, **_kwargs: None)
+    widget = {"label": "Load", "source": "CPU LOAD %", "value": "42", "x": 0}
+    host.designer_page.widgets = [widget]
+    page = MosaicPage(tk.Frame(tk_root), host)
+    page.fill({"displays": [{"name": name, "present": True} for name in ("Left", "Right", "Spare")]})
+    page.set_visible(True)
+    assert page.push_status.cget("text") == "PUSH TO START LIVE OUTPUT"
+    page.push.invoke()
+    page.apply_live_update({"revision": 1, "results": {}, "active": ["Left", "Right"]})
+    assert page.push_status.cget("text") == "PREVIEW MATCHES LAST PUSH"
+
+    widget.update(value="52", history=[42, 52])
+    page.refresh_preview()
+    assert page.push_status.cget("text") == "PREVIEW MATCHES LAST PUSH"
+    widget["x"] = 20
+    page.refresh_preview()
+    assert "PUSH TO APPLY" in page.push_status.cget("text")
+    widget["x"] = 0
+    page.refresh_preview()
+    assert page.push_status.cget("text") == "PREVIEW MATCHES LAST PUSH"
+
+    page.gap_scale.set(102)
+    page._on_gap()
+    assert "PUSH TO APPLY" in page.push_status.cget("text")
+    page.radios["1x2"].invoke()
+    page.slots[1].set("Spare")
+    pending = _texts(host.tiles)
+    assert page.slices_title.cget("text") == "PUSHED SLICES"
+    assert pending.count("LIVE") == 2 and "Spare" not in pending
+    assert "X 504-983 · Y 0-319" in pending
+    failure = {"revision": 1, "results": {"Right": "USB disconnected"}, "active": ["Left"]}
+    page.apply_live_update(failure)
+    assert {"Right", "FAILED", "USB disconnected"} <= set(_texts(host.tiles))
+
+    page.push.invoke()
+    page.apply_live_update(failure)
+    assert page.push_status.cget("text") == "PREVIEW MATCHES LAST PUSH"
+    assert "Right" not in _texts(host.tiles)
+    assert {"Spare", "STARTING", "X 0-479 · Y 422-741"} <= set(_texts(host.tiles))
 
 
 def test_saved_mosaic_round_trips_through_the_page(tk_root, tmp_path):
