@@ -208,6 +208,86 @@ def test_saved_mosaic_round_trips_through_the_page(tk_root, tmp_path):
     assert "OFFLINE" in _texts(host.tiles)
 
 
+def test_arrangement_controls_protect_saved_calibration_and_keep_pushed_slices(tk_root, tmp_path, monkeypatch):
+    import tkinter as tk
+    from tkinter import messagebox
+
+    from ax206_dashboard.catalog import DisplayDesk, DisplayStore
+    from ax206_dashboard.mosaic import MosaicArrangement
+    from ax206_dashboard.mosaic_page import MosaicPage
+    from ax206_dashboard.settings import AppSettings
+    from ax206_dashboard.studio import Studio
+    from tests.test_displays import _scan
+
+    desk = DisplayDesk(DisplayStore(tmp_path / "displays.json"), _scan)
+    desk.rescan()
+    desk.add("port:2:8.1", "Left")
+    desk.add("port:2:8.4", "Right")
+    settings_path = tmp_path / "settings.json"
+    host = _host(tk_root)
+    host.studio = Studio(desk, AppSettings(settings_path))
+    calibrated = MosaicArrangement("2x1", ("Left", "Right"), bezel_gap=102)
+    name = "Desk AX206 calibrated"
+    assert host.studio.save_mosaic(name, arrangement=calibrated) is None
+    original = settings_path.read_bytes()
+    unconfirmed = MosaicArrangement("1x2", ("Left", "Right"), bezel_gap=90)
+    assert host.studio.save_mosaic(name, arrangement=unconfirmed)
+    assert settings_path.read_bytes() == original
+    page = MosaicPage(tk.Frame(tk_root), host)
+    page.fill(host.studio.snapshot())
+    page.saved_menu.invoke(0)
+    page.push.invoke()
+    page.apply_live_update({"revision": 1, "results": {}, "active": ["Left", "Right"]})
+
+    assert page.templates_menu.index("end") == 3
+    assert page._arrangement() == calibrated
+    page.templates_menu.invoke("1 × 2 · STACKED")
+    assert page._arrangement().grid == (1, 2)
+    assert page.gap_scale.get() == 102
+    page.custom_menu.invoke("4 × 1 GRID")
+    page.slots[3].set("Right")
+    page.bezel_toggle.invoke()
+    page._set_name("  desk ax206 CALIBRATED  ")
+    custom = MosaicArrangement("4x1", ("Left", "", "", "Right"), False, 102)
+    assert page._arrangement() == custom
+    legacy = MosaicArrangement.from_record({"layout": "4 × 1", "displays": ["Left", "Right"]})
+    assert legacy.grid == (4, 1) and legacy.slots == ("Left", "Right", "", "")
+    assert page.push_status.cget("text") == "UNAPPLIED CHANGES · PUSH TO APPLY"
+
+    prompts = []
+    answers = iter((False, True))
+
+    def confirm(title, detail, **options):
+        prompts.append((title, detail, options))
+        return next(answers)
+
+    monkeypatch.setattr(messagebox, "askyesno", confirm)
+    page._save()
+    assert page._arrangement() == custom and host.mosaic_name.get() == "  desk ax206 CALIBRATED  "
+    assert settings_path.read_bytes() == original
+    assert name in prompts[0][1] and prompts[0][2]["default"] == messagebox.NO
+    page._cancel()
+    assert host.mosaic_name.get() == name and page._arrangement() == calibrated
+    assert page.push_status.cget("text") == "PREVIEW MATCHES LAST PUSH"
+
+    page._show_arrangement(name, custom)
+    page._save()
+    page.fill(host.studio.snapshot())
+    page.templates_menu.invoke("2 × 2 · QUAD")
+    page._cancel()
+    assert page._arrangement() == custom
+    assert AppSettings(settings_path).mosaics == [custom.record(name)]
+
+    # A restored live session may still be using the previous calibration.
+    page.restore_session({"arrangement": calibrated.record(name), "active": {"widgets": []}})
+    page.apply_live_update({"revision": 2, "results": {}, "active": ["Left", "Right"]})
+    page._cancel()
+    assert page._arrangement() == custom
+    assert host.pushed == (("Left", "Right"), 2)
+    assert "X 582-1061 · Y 0-319" in _texts(host.tiles)
+    assert page.live_status.cget("text") == "LIVE · 2"
+
+
 def test_mosaic_preview_uses_designer_widgets_and_discards_old_geometry(tk_root):
     import tkinter as tk
     from types import SimpleNamespace

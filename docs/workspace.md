@@ -70,12 +70,22 @@ Arranging widgets does not change a running display until the next Push.
 
 ## Mosaic arrangements
 
-The Mosaic page can save and reopen side-by-side, stacked, quad and strip
-arrangements. **Open
-Saved Mosaic** restores the grid, row-major tile assignments, empty slots and
-bezel settings. An unavailable panel keeps its slot. Assigning a display to
-another slot moves it there. Mosaic assignments are independent of selection
-on the Displays page.
+**All Templates** lists the side-by-side, stacked, quad and strip presets.
+**Custom Layout** lets you choose any rectangular grid of two to four tiles,
+including a three- or four-panel column and a four-panel row. Both controls
+keep the current bezel settings and change the preview until the next Push.
+
+**Open Saved Mosaic** restores the grid, row-major tile assignments, empty
+slots and bezel settings. An unavailable panel keeps its slot. Assigning a
+display to another slot moves it there. Mosaic assignments are independent
+of selection on the Displays page.
+
+**Save Mosaic** asks before replacing an existing name, matching names
+without regard to case or surrounding spaces. Declining keeps the draft and
+the saved arrangement. **Cancel** restores the last opened or saved
+arrangement, including its name and bezel calibration. A draft with no saved
+arrangement returns to the default grid. Saving and canceling leave live
+output on its last pushed arrangement.
 
 Each tile covers 480 × 320 pixels. With bezel compensation on, the gap
 adds 0 to 160 logical canvas pixels between neighboring tiles. For example, a

@@ -117,13 +117,24 @@ class Studio:
             return f"Could not save displays: {exc}"
         return None
 
+    def saved_mosaic_name(self, name: str) -> str | None:
+        name = name.strip()
+        matches = [item["name"] for item in self.settings.mosaics
+                   if isinstance(item.get("name"), str) and item["name"].strip().casefold() == name.casefold()]
+        return name if name in matches else next(iter(matches), None)
+
     def save_mosaic(
         self, name: str, layout: str | None = None, canvas: str | None = None,
-        *, arrangement: MosaicArrangement | None = None,
+        *, arrangement: MosaicArrangement | None = None, replace: bool = False,
     ) -> str | None:
         name = name.strip()
         if not name:
             return "Enter a mosaic name."
+        existing = self.saved_mosaic_name(name)
+        if existing is not None:
+            if not replace:
+                return f"Confirm before replacing saved Mosaic {existing}."
+            name = existing
         saved_names = [item.name for item in self.desk.store.displays]
         chosen = arrangement.displays if arrangement else [name for name in saved_names if name in self.selected]
         if len(chosen) < 2:
@@ -140,9 +151,13 @@ class Studio:
                 "canvas": canvas or f"{width} × 320 PX",
                 "displays": chosen,
             }
-        kept = [item for item in self.settings.mosaics if item.get("name") != name]
-        kept.append(record)
-        return self.settings.save_mosaics(kept)
+        records = list(self.settings.mosaics)
+        if existing is None:
+            records.append(record)
+        else:
+            index = next(index for index, item in enumerate(records) if item.get("name") == existing)
+            records[index] = record
+        return self.settings.save_mosaics(records)
 
     def set_logging_level(self, level: str) -> str | None:
         return self.settings.set_logging_level(level)

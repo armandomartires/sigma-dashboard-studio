@@ -10,6 +10,12 @@ LAYOUTS = {
     "2x2": (2, 2, "QUAD"),
     "3x1": (3, 1, "STRIP"),
 }
+LAYOUT_GRIDS = {
+    **{key: (columns, rows) for key, (columns, rows, _) in LAYOUTS.items()},
+    "1x3": (1, 3),
+    "1x4": (1, 4),
+    "4x1": (4, 1),
+}
 DEFAULT_BEZEL = 24
 MAX_BEZEL = 160
 LANDSCAPE_ORIENTATIONS = (0, 180, 360)
@@ -23,7 +29,7 @@ class MosaicArrangement:
     bezel_gap: int = DEFAULT_BEZEL
 
     def __post_init__(self):
-        if self.layout not in LAYOUTS:
+        if self.layout not in LAYOUT_GRIDS:
             raise ValueError("Unknown mosaic layout.")
         columns, rows = self.grid
         if len(self.slots) != columns * rows or any(not isinstance(name, str) for name in self.slots):
@@ -35,7 +41,7 @@ class MosaicArrangement:
 
     @property
     def grid(self):
-        return LAYOUTS[self.layout][:2]
+        return LAYOUT_GRIDS[self.layout]
 
     @property
     def displays(self):
@@ -80,7 +86,7 @@ class MosaicArrangement:
         # Legacy summaries stored display list order, with no empty slots or bezel fields.
         title = record.get("layout")
         displays = record.get("displays")
-        for layout, (columns, rows, _) in LAYOUTS.items():
+        for layout, (columns, rows) in LAYOUT_GRIDS.items():
             count = columns * rows
             if title == f"{columns} × {rows}" and isinstance(displays, list) and 2 <= len(displays) <= count:
                 return cls(layout, tuple(displays) + ("",) * (count - len(displays)), compensate=False)
