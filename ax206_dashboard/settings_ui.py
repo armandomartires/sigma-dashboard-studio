@@ -1396,21 +1396,34 @@ class MenuField(tk.Frame):
 
 
 class CountSlider(tk.Frame):
-    """A 0–8 count with a track and a readout. The value is saved on release."""
+    """A numeric slider, optionally with a labeled readout above a filled track."""
 
-    def __init__(self, parent, palette, variable, low: int, high: int, on_commit, suffix: str = "") -> None:
+    def __init__(self, parent, palette, variable, low: int, high: int, on_commit=None, suffix: str = "",
+                 *, label: str = "", on_change=None) -> None:
         super().__init__(parent, bg=palette.surface)
         self.p = palette
         self.variable = variable
         self.low = low
         self.high = high
         self.on_commit = on_commit
+        self.on_change = on_change
         self.enabled = True
         self.suffix = suffix
-        self.track = tk.Canvas(self, width=40, height=18, bg=palette.surface, highlightthickness=0, bd=0)
-        self.track.pack(side="left", fill="x", expand=True)
+        readout_row = tk.Frame(self, bg=palette.surface) if label else self
+        self.label = None
+        if label:
+            readout_row.pack(fill="x")
+            self.label = tk.Label(readout_row, text=label, bg=palette.surface, fg=palette.text3, font=DATA)
+            self.label.pack(side="left")
+        self.track = tk.Canvas(self, width=40, height=18, bg=palette.surface, highlightthickness=int(bool(label)),
+                               highlightbackground=palette.surface, highlightcolor=palette.cyan,
+                               takefocus=bool(label), bd=0)
+        if label:
+            self.track.pack(fill="x", pady=(2, 0))
+        else:
+            self.track.pack(side="left", fill="x", expand=True)
         self.readout = tk.Label(
-            self,
+            readout_row,
             text=f"{variable.get()}{suffix}",
             width=6 if suffix else 3,
             bg=palette.void,
@@ -1420,11 +1433,23 @@ class CountSlider(tk.Frame):
             highlightbackground=palette.line,
             highlightcolor=palette.line,
         )
-        self.readout.pack(side="right", padx=(8, 0))
+        self.readout.pack(side="right", padx=(0 if label else 8, 0))
         self.track.bind("<Button-1>", self._preview)
         self.track.bind("<B1-Motion>", self._preview)
         self.track.bind("<ButtonRelease-1>", self._commit)
         self.track.bind("<Configure>", lambda _event: self.apply_palette(self.p))
+        if label:
+            self.track.bind("<Left>", lambda _event: self._commit_value(self.get() - 1))
+            self.track.bind("<Right>", lambda _event: self._commit_value(self.get() + 1))
+            self.track.bind("<Home>", lambda _event: self._commit_value(self.low))
+            self.track.bind("<End>", lambda _event: self._commit_value(self.high))
+
+    def get(self) -> int:
+        return self.variable.get()
+
+    def set(self, value: int) -> None:
+        self.variable.set(max(self.low, min(self.high, value)))
+        self.apply_palette(self.p)
 
     def set_enabled(self, enabled: bool) -> None:
         self.enabled = enabled
@@ -1433,29 +1458,41 @@ class CountSlider(tk.Frame):
     def _value_at(self, x: int) -> int:
         width = max(self.track.winfo_width(), 1)
         span = self.high - self.low
-        ratio = min(1.0, max(0.0, x / width))
+        ratio = (x - 4) / max(width - 8, 1) if self.label is not None else x / width
+        ratio = min(1.0, max(0.0, ratio))
         return int(round(self.low + ratio * span))
 
     def _preview(self, event) -> None:
         if not self.enabled:
             return
-        self.variable.set(self._value_at(event.x))
-        self.apply_palette(self.p)
+        if self.label is not None:
+            self.track.focus_set()
+        self._preview_value(self._value_at(event.x))
+
+    def _preview_value(self, value: int) -> None:
+        previous = self.get()
+        self.set(value)
+        if self.on_change is not None and self.get() != previous:
+            self.on_change(self.get())
 
     def _commit(self, event) -> None:
-        if not self.enabled:
-            return
-        value = self._value_at(event.x)
-        self.variable.set(value)
-        self.apply_palette(self.p)
-        self.on_commit(value)
+        self._commit_value(self._value_at(event.x))
+
+    def _commit_value(self, value: int) -> None:
+        if self.enabled:
+            self._preview_value(value)
+            if self.on_commit is not None:
+                self.on_commit(self.get())
 
     def apply_palette(self, palette) -> None:
         self.p = palette
         ink = palette.text1 if self.enabled else palette.text3
         line = palette.line_strong if self.enabled else palette.text3
         self.configure(bg=palette.surface)
-        self.track.configure(bg=palette.surface)
+        self.track.configure(bg=palette.surface, highlightbackground=palette.surface, highlightcolor=palette.cyan)
+        if self.label is not None:
+            self.label.master.configure(bg=palette.surface)
+            self.label.configure(bg=palette.surface, fg=palette.text3)
         self.readout.configure(
             text=f"{self.variable.get()}{self.suffix}",
             bg=palette.void,
@@ -1467,8 +1504,12 @@ class CountSlider(tk.Frame):
         width = max(self.track.winfo_width(), 40)
         span = max(self.high - self.low, 1)
         position = 4 + (width - 8) * (int(self.variable.get()) - self.low) / span
-        self.track.create_line(4, 9, width - 4, 9, fill=line)
-        self.track.create_rectangle(position - 1, 3, position + 2, 15, fill=ink, outline="")
+        if self.label is None:
+            self.track.create_line(4, 9, width - 4, 9, fill=line)
+        else:
+            self.track.create_line(4, 9, width - 4, 9, fill=palette.line, width=2, tags="track")
+            self.track.create_line(4, 9, position, 9, fill=ink, width=4, tags="fill")
+        self.track.create_rectangle(position - 1, 3, position + 2, 15, fill=ink, outline="", tags="thumb")
 
 
 class PathField(tk.Frame):

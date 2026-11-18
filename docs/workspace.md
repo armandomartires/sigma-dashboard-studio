@@ -80,7 +80,8 @@ on the Displays page.
 Each tile covers 480 × 320 pixels. With bezel compensation on, the gap
 adds 0 to 160 logical canvas pixels between neighboring tiles. For example, a
 side-by-side pair with a 24 PX gap has a 984 × 320 canvas, with the right tile
-starting at X 504. The **Bezel Compensation** button shows **ON** or **OFF**.
+starting at X 504. The **Bezel Compensation** switch shows **ON** or **OFF**.
+The **Bezel Gap** slider shows the configured width in pixels above the track.
 Turning it off removes the gap from the preview and slice coordinates while
 remembering its configured size.
 

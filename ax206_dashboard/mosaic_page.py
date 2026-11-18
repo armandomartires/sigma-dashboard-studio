@@ -8,6 +8,7 @@ from PIL import Image, ImageDraw, ImageTk
 
 from ax206_dashboard.mosaic import DEFAULT_BEZEL, LAYOUTS, MAX_BEZEL, MosaicArrangement
 from ax206_dashboard.present import PHYSICAL_HEIGHT, PHYSICAL_WIDTH
+from ax206_dashboard.settings_ui import CountSlider
 from ax206_dashboard.theme import register_brand_fonts
 
 DATA = ("Share Tech Mono", 9)
@@ -166,6 +167,8 @@ class MosaicPage:
         self._relayout()
 
     def _build_arrangement(self, parent: tk.Frame) -> None:
+        from ax206_dashboard.shell import HorizontalToggle
+
         card = _card(parent, self.p)
         card.pack(fill="x", pady=(0, 12))
         head = tk.Frame(card, bg=self.p.surface)
@@ -202,33 +205,22 @@ class MosaicPage:
         self.open_saved.pack(fill="x", pady=2)
         self.shell._button(tools, "ALL TEMPLATES", self._templates, small=True).pack(fill="x", pady=2)
         self.shell._button(tools, "CUSTOM LAYOUT", self._mark_custom, small=True).pack(fill="x", pady=2)
-        self.bezel_toggle = tk.Checkbutton(
-            card, variable=self.compensate, command=self._on_gap,
-            indicatoron=False, bg=self.p.void, selectcolor=self.p.raised,
-            activebackground=self.p.raised, relief="sunken", offrelief="flat",
-            borderwidth=1, highlightthickness=1, highlightcolor=self.p.cyan,
-            padx=8, pady=4, font=DATA, takefocus=True,
+        bezel = tk.Frame(card, bg=self.p.surface)
+        bezel.pack(fill="x", padx=12, pady=(4, 0))
+        self.bezel_toggle = HorizontalToggle(bezel, self._toggle_bezel, self.p)
+        self.bezel_toggle.pack(side="left", padx=(0, 8))
+        self.bezel_state = tk.Label(bezel, bg=self.p.surface, font=DATA)
+        self.bezel_state.pack(side="right")
+        self.bezel_label = tk.Label(bezel, text="BEZEL COMPENSATION", bg=self.p.surface,
+                                    font=("Share Tech Mono", 10, "bold"))
+        self.bezel_label.pack(side="left")
+        for widget in (bezel, self.bezel_label, self.bezel_state):
+            widget.bind("<Button-1>", self.bezel_toggle._click)
+        self.gap_scale = CountSlider(
+            card, self.p, tk.IntVar(value=DEFAULT_BEZEL), 0, MAX_BEZEL,
+            suffix="PX", label="BEZEL GAP", on_change=self._on_gap,
         )
-        self.bezel_toggle.pack(fill="x", padx=12, pady=(4, 0))
-        gap_row = tk.Frame(card, bg=self.p.surface)
-        gap_row.pack(fill="x", padx=12, pady=4)
-        tk.Label(gap_row, text="BEZEL GAP", bg=self.p.surface, fg=self.p.text3, font=DATA).pack(side="left")
-        self.gap_read = tk.Label(gap_row, text="24PX", bg=self.p.surface, fg=self.p.text1, font=DATA)
-        self.gap_read.pack(side="right")
-        self.gap_scale = tk.Scale(
-            card,
-            from_=0,
-            to=MAX_BEZEL,
-            orient="horizontal",
-            showvalue=0,
-            bg=self.p.surface,
-            fg=self.p.text2,
-            troughcolor=self.p.void,
-            highlightthickness=0,
-            command=self._on_gap,
-        )
-        self.gap_scale.set(DEFAULT_BEZEL)
-        self.gap_scale.pack(fill="x", padx=12)
+        self.gap_scale.pack(fill="x", padx=12, pady=(10, 0))
         tk.Label(
             card,
             text="With compensation on, content under the frames between panels is hidden, so lines stay straight across the seam.",
@@ -257,9 +249,11 @@ class MosaicPage:
             self._assign_defaults()
         self._relayout()
 
-    def _on_gap(self, _value: str = "") -> None:
-        if not hasattr(self, "canvas"):
-            return
+    def _toggle_bezel(self) -> None:
+        self.compensate.set(not self.compensate.get())
+        self._on_gap()
+
+    def _on_gap(self, _value: int | None = None) -> None:
         self.refresh_preview()
         self._draw_slices()
         self._update_labels()
@@ -354,7 +348,6 @@ class MosaicPage:
         self.push.configure(text=f"↑  PUSH TO {count} DISPLAYS",
                             state="normal" if count else "disabled")
         self.assign_count.configure(text=f"{self._count():02d}")
-        self.gap_read.configure(text=f"{arrangement.bezel_gap}PX")
         self._paint_bezel_toggle()
         if self.custom:
             self.custom_mark.pack(side="left", padx=8)
@@ -363,12 +356,10 @@ class MosaicPage:
 
     def _paint_bezel_toggle(self) -> None:
         on = self.compensate.get()
-        self.bezel_toggle.configure(
-            text=f'BEZEL COMPENSATION · {"ON" if on else "OFF"}',
-            fg=self.p.cyan if on else self.p.text3,
-            activeforeground=self.p.cyan if on else self.p.text2,
-            highlightbackground=self.p.cyan if on else self.p.line,
-        )
+        self.bezel_toggle.palette = self.p
+        self.bezel_toggle.draw(on)
+        self.bezel_label.configure(fg=self.p.text1)
+        self.bezel_state.configure(text="ON" if on else "OFF", fg=self.p.text3)
 
     def set_visible(self, visible: bool) -> None:
         if self._visible == visible:

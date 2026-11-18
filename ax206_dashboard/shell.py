@@ -967,6 +967,7 @@ class StudioWindow:
         self._retint(self.root)
         self.designer_page._paint_view_toggles()
         self.mosaic_page._paint_bezel_toggle()
+        self.mosaic_page.gap_scale.apply_palette(new)
         self._paint_chrome()
         self.settings_page.apply_palette(new)
         self.sources_page.apply_palette(new)
@@ -1324,18 +1325,28 @@ class HorizontalToggle(tk.Canvas):
     """SIGMAorbital `.so-toggle`: a 28×14 track and an 8 px square knob."""
 
     def __init__(self, parent, command, palette: Palette) -> None:
-        super().__init__(parent, width=28, height=14, bg=palette.bg, highlightthickness=0)
+        super().__init__(parent, width=28, height=14, bg=palette.surface, highlightthickness=1,
+                         highlightbackground=palette.surface, highlightcolor=palette.cyan, takefocus=True)
         self.palette = palette
         self._command = command
-        self.bind("<Button-1>", lambda _event: self._command())
+        self.bind("<Button-1>", self._click)
+        self.bind("<space>", lambda _event: self.invoke())
+        self.bind("<Return>", lambda _event: self.invoke())
         self.draw(False)
+
+    def _click(self, _event) -> None:
+        self.focus_set()
+        self.invoke()
+
+    def invoke(self) -> None:
+        self._command()
 
     def draw(self, on: bool) -> None:
         self.delete("all")
-        self.configure(bg=self.palette.surface)
+        self.configure(bg=self.palette.surface, highlightbackground=self.palette.surface, highlightcolor=self.palette.cyan)
         edge = self.palette.text1 if on else self.palette.line_strong
-        self.create_rectangle(0, 0, 27, 13, outline=edge, width=1)
-        self.create_rectangle(1, 1, 26, 12, fill=self.palette.void, outline="")
+        self.create_rectangle(1, 1, 28, 14, outline=edge, width=1)
+        self.create_rectangle(2, 2, 27, 13, fill=self.palette.void, outline="")
         knob = 16 if on else 2
         ink = self.palette.text1 if on else self.palette.line_strong
-        self.create_rectangle(knob, 2, knob + 8, 10, fill=ink, outline="")
+        self.create_rectangle(knob, 2, knob + 8, 10, fill=ink, outline="", tags="knob")
