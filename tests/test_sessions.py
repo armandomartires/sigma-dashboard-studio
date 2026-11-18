@@ -59,8 +59,12 @@ def test_failure_releases_only_affected_panel_and_retry_reopens():
     sessions.close()
 
 
-@pytest.mark.parametrize('configured', [True, False])
-def test_reopening_preserves_existing_usb_configuration(configured):
+@pytest.mark.parametrize(('configured', 'recovering', 'expected'), [
+    (True, False, ['claim']),
+    (False, False, ['configure', 'claim', 0x01, 0x81]),
+    (True, True, ['claim', 0x01, 0x81]),
+])
+def test_reopening_preserves_existing_usb_configuration_and_pipes(configured, recovering, expected):
     from types import SimpleNamespace
     from ax206_dashboard.ax206 import _prepare
 
@@ -78,6 +82,5 @@ def test_reopening_preserves_existing_usb_configuration(configured):
         clear_halt=lambda endpoint: events.append(endpoint),
     )
     util = SimpleNamespace(claim_interface=lambda dev, interface: events.append('claim'))
-    _prepare(device, SimpleNamespace(USBError=USBError), util)
-    assert ('configure' in events) is not configured
-    assert 'claim' in events
+    _prepare(device, SimpleNamespace(USBError=USBError), util, recovering=recovering)
+    assert events == expected

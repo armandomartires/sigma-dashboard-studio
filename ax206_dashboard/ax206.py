@@ -226,7 +226,7 @@ def _backend():
     return libusb_package.get_libusb1_backend()
 
 
-def _prepare(dev, core, util) -> None:
+def _prepare(dev, core, util, *, recovering: bool = False) -> None:
     try:
         if dev.is_kernel_driver_active(0):
             dev.detach_kernel_driver(0)
@@ -247,6 +247,13 @@ def _prepare(dev, core, util) -> None:
         util.claim_interface(dev, 0)
     except core.USBError:
         pass
+    # On configured AX206 panels, clearing healthy pipes on open can stall
+    # the next blit. Keep endpoint state across ordinary Studio restarts.
+    if recovering or not configured:
+        _clear_halts(dev, core)
+
+
+def _clear_halts(dev, core) -> None:
     for endpoint in (EP_OUT, EP_IN):
         try:
             dev.clear_halt(endpoint)
@@ -271,11 +278,7 @@ def _recover(dev, *, reset: bool) -> None:
     """Clear a stalled pipe. A second failure resets the device and claims it again."""
 
     core, _util = _usb()
-    for endpoint in (EP_OUT, EP_IN):
-        try:
-            dev.clear_halt(endpoint)
-        except core.USBError:
-            pass
+    _clear_halts(dev, core)
     if not reset:
         return
     try:
@@ -283,7 +286,7 @@ def _recover(dev, *, reset: bool) -> None:
     except core.USBError as exc:
         log.debug("device reset failed: %s", exc)
         return
-    _prepare(dev, *_usb())
+    _prepare(dev, core, _util, recovering=True)
 
 
 def _bulk_out(dev, data: bytes, timeout: int = 20000) -> None:

@@ -121,7 +121,7 @@ On a failed attempt the client clears a halt on both endpoints and tries again, 
 
 ### Open and close
 
-Opening preserves an already active configuration, sets one only when unconfigured, claims interface 0, and clears a halt on both endpoints. Live updates keep that claim between frames. Engine restarts drain the current frame and release the session before the next process reopens it. A key selects the matching port or serial. No key selects the first `1908:0102` device. Devices that were enumerated and not chosen are released. Close releases interface 0.
+Opening claims interface 0 and preserves an already active configuration and its bulk endpoint state. Clearing healthy pipes while reopening a configured AX206 can stall the next blit. Initial configuration and transfer recovery still clear both endpoints. Live updates keep the claim between frames. Engine restarts drain the current frame and release the session before the next process reopens it. A key selects the matching port or serial. No key selects the first `1908:0102` device. Devices that were enumerated and not chosen are released. Close releases interface 0.
 
 ## Backlight
 
