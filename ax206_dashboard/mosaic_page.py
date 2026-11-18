@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import tkinter as tk
 
-from PIL import Image, ImageTk
+from PIL import Image, ImageDraw, ImageTk
 
 from ax206_dashboard.mosaic import DEFAULT_BEZEL, LAYOUTS, MAX_BEZEL, MosaicArrangement
 from ax206_dashboard.present import PHYSICAL_HEIGHT, PHYSICAL_WIDTH
@@ -408,14 +408,33 @@ class MosaicPage:
         view_w, view_h = self.canvas.winfo_width(), self.canvas.winfo_height()
         if view_w < 16 or view_h < 16 or self._preview.size != (width, height):
             return
-        scale = min((view_w - 8) / width, (view_h - 8) / height)
-        image = Image.new("RGB", (round(width * scale), round(height * scale)), self.p.void)
+        cols, rows = arrangement.grid
+        tile_w, tile_h = PHYSICAL_WIDTH, PHYSICAL_HEIGHT
+        scale = min((view_w - 8) / (cols * tile_w), (view_h - 8) / (rows * tile_h))
+        x = [round(col * tile_w * scale) for col in range(cols + 1)]
+        y = [round(row * tile_h * scale) for row in range(rows + 1)]
+        image = Image.new("RGB", (x[-1], y[-1]), self.p.void)
+        bezel = Image.new("L", image.size) if arrangement.gap else None
+        draw = ImageDraw.Draw(bezel) if bezel is not None else None
+        band = max(1, round(arrangement.gap * scale))
         for index, name in enumerate(arrangement.slots):
-            if name:
-                box = arrangement.tile_box(index)
-                left, top, right, bottom = (round(edge * scale) for edge in box)
-                tile = self._preview.crop(box).resize((right - left, bottom - top), Image.Resampling.NEAREST)
-                image.paste(tile, (left, top))
+            if not name:
+                continue
+            row, col = divmod(index, cols)
+            left, right, top, bottom = x[col], x[col + 1], y[row], y[row + 1]
+            tile = self._preview.crop(arrangement.tile_box(index)).resize(
+                (right - left, bottom - top), Image.Resampling.NEAREST,
+            )
+            image.paste(tile, (left, top))
+            if draw is not None:
+                if col + 1 < cols and arrangement.slots[index + 1]:
+                    start = right - band // 2
+                    draw.rectangle((start, top, start + band - 1, bottom - 1), fill=128)
+                if row + 1 < rows and arrangement.slots[index + cols]:
+                    start = bottom - band // 2
+                    draw.rectangle((left, start, right - 1, start + band - 1), fill=128)
+        if bezel is not None:
+            image.paste(self.p.line_strong, (0, 0, *image.size), bezel)
         photo = ImageTk.PhotoImage(image, master=self.canvas)
         self.canvas.delete("art")
         self.canvas.create_image(view_w // 2, view_h // 2, image=photo, tags="art")

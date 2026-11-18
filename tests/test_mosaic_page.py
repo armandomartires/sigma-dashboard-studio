@@ -171,14 +171,66 @@ def test_mosaic_preview_uses_designer_widgets_and_discards_old_geometry(tk_root)
     old["callback"](Image.new("RGB", (984, 320)))
     assert page._preview is image
     masked = ImageTk.getimage(page._photo)
+    assert masked.size == (480, 640)
     assert masked.getpixel((0, 319))[:3] == (255, 0, 0)
     assert masked.getpixel((0, 320))[:3] == ImageColor.getrgb(page.p.void)
-    assert masked.getpixel((0, 344))[:3] == ImageColor.getrgb(page.p.void)
     page.set_visible(False)
     page.refresh_preview()
     assert len(requests) == 2
     current["callback"](Image.new("RGB", image.size))
     assert page._preview is image
+
+
+def test_mosaic_preview_abuts_tiles_and_blends_bezel_once_at_crossing(tk_root):
+    import tkinter as tk
+    from types import SimpleNamespace
+
+    from PIL import Image, ImageColor, ImageTk
+
+    from ax206_dashboard.mosaic import MosaicArrangement
+    from ax206_dashboard.mosaic_page import MosaicPage
+
+    host = _host(tk_root)
+    host.designer_page = SimpleNamespace(widgets=[])
+    requests = []
+    host.frame_renderer = SimpleNamespace(request=lambda _key, _widgets, **options: requests.append(options))
+    page = MosaicPage(tk.Frame(tk_root), host)
+    arrangement = MosaicArrangement("2x2", ("A", "B", "C", "D"), bezel_gap=24)
+    page._open("Quad", arrangement)
+    page.canvas.winfo_width = lambda: 968
+    page.canvas.winfo_height = lambda: 648
+    page.set_visible(True)
+    colors = ((255, 0, 0), (0, 0, 255), (255, 255, 0), (0, 255, 255))
+
+    def finish_preview():
+        selected = page._arrangement()
+        raster = Image.new("RGB", selected.size, (0, 255, 0))
+        for index, color in enumerate(colors):
+            raster.paste(color, selected.tile_box(index))
+        requests[-1]["callback"](raster)
+        return ImageTk.getimage(page._photo).convert("RGB")
+
+    pictured = finish_preview()
+    assert pictured.size == (960, 640)
+    assert pictured.getpixel((467, 120)) == colors[0]
+    assert pictured.getpixel((492, 120)) == colors[1]
+    assert pictured.getpixel((120, 307)) == colors[0]
+    assert pictured.getpixel((120, 332)) == colors[2]
+    bezel = ImageColor.getrgb(page.p.line_strong)
+    half = lambda color: tuple((pixel * 127 + ink * 128 + 127) // 255 for pixel, ink in zip(color, bezel))
+    assert pictured.getpixel((479, 120)) == half(colors[0])
+    assert pictured.getpixel((480, 120)) == half(colors[1])
+    assert pictured.getpixel((120, 319)) == half(colors[0])
+    assert pictured.getpixel((120, 320)) == half(colors[2])
+    assert pictured.getpixel((480, 320)) == half(colors[3])
+
+    page.bezel_toggle.invoke()
+    pictured = finish_preview()
+    assert pictured.size == (960, 640)
+    assert pictured.getpixel((479, 319)) == colors[0]
+    assert pictured.getpixel((480, 319)) == colors[1]
+    assert pictured.getpixel((479, 320)) == colors[2]
+    assert pictured.getpixel((480, 320)) == colors[3]
 
 
 def test_studio_mosaic_push_uses_current_widgets_and_actual_results(tk_root, tmp_path, monkeypatch):

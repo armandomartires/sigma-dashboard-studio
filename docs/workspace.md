@@ -88,7 +88,9 @@ Older records with a supported grid open in their saved display order with
 compensation off.
 
 Mosaic scales the current Designer canvas to fill the merged width and height.
-The preview masks bezel gaps and empty slots. **Push** snapshots the current
+The preview places the tile slices edge to edge and leaves empty slots blank.
+With compensation on, a bezel-width overlay sits over adjacent tile seams at
+50% opacity. **Push** snapshots the current
 layout, tile assignments and panel settings. The engine refreshes widget
 readings, renders one shared frame each second, and sends each assigned AX206
 its own 480 × 320 crop. Artwork under a compensated gap is skipped. Slices use
