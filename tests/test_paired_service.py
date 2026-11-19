@@ -1,0 +1,144 @@
+"""Two paired identities through the real service/TLS/renderer using fake USB."""
+
+from contextlib import ExitStack
+from dataclasses import asdict
+from datetime import datetime, timezone
+from pathlib import Path
+from secrets import token_urlsafe
+import socket
+from threading import Event
+import time
+from urllib.parse import urlencode
+from uuid import uuid4
+
+from ax206_dashboard.agent_output import AgentOutput
+from ax206_dashboard.agent_transport import AgentClient
+from ax206_dashboard.compatibility import SourceRef
+from ax206_dashboard.driver import DisplaySessions
+from ax206_dashboard.fake import FakeDisplay
+from ax206_dashboard.local_agent import LocalAgent
+from ax206_dashboard.panels import PanelSighting
+from ax206_dashboard.service_data import read_json, write_json
+from test_pairing import certificate
+from test_studio_api import KEYS, eventually, service, stage, write_count
+
+
+def test_mixed_sources_remote_panels_slow_driver_and_offline_stop(stage, certificate):
+    output, config, browser_port = stage
+    cert, key = certificate
+    with socket.socket() as probe:
+        probe.bind(('127.0.0.1', 0))
+        port = probe.getsockname()[1]
+    write_json(config, {**read_json(config), 'pairing': {
+        'host': '127.0.0.1', 'port': port, 'certificate': str(cert), 'key': str(key)}})
+    sink = {}
+    block = Event()
+
+    class Sink(FakeDisplay):
+        def __init__(self, label):
+            super().__init__(label)
+            self.times = []
+
+        def show_frame(self, pixels):
+            if self.label == KEYS[0]:
+                block.wait(6)
+            self.last_frame = pixels
+            self.times.append(time.monotonic())
+            super().show_frame(pixels)
+
+    def native(agent_id):
+        def device(key):
+            panel = Sink(key)
+            sink[key] = panel
+            return panel
+        return LocalAgent(agent_id, sessions=DisplaySessions(device),
+                          scan=lambda: [PanelSighting(key, None, key) for key in KEYS])
+
+    with ExitStack() as cleanup:
+        cleanup.callback(block.set)
+        with service(stage) as (browser, code, _attached, local_devices):
+            browser.unlock(code)
+            peers = []
+            for features in (['telemetry'], ['output']):
+                _, invite = browser.call('/api/v1/agent-invitations', 'POST', {})
+                client = AgentClient(f'https://localhost:{port}', cert.read_text(), invite['engine_id'])
+                body = {'agent_id': str(uuid4()), 'hostname': 'identical-host', 'versions': [1],
+                        'invitation': invite['invitation'], 'credential': token_urlsafe(32), 'features': features}
+                client.call('enroll', body)
+                session = client.call('connect', body)['session']
+                peers.append((client, body, session))
+            metrics, telemetry_body, telemetry_session = peers[0]
+            sender, output_body, output_session = peers[1]
+            sample = {'agent_id': telemetry_body['agent_id'], 'boot_id': str(uuid4()), 'sequence': 0,
+                      'observed_at': datetime.now(timezone.utc).isoformat(), 'sources': [{
+                          'plugin_id': 'system-monitor', 'source_id': 'CPU LOAD %', 'label': 'REMOTE CPU',
+                          'unit': '%', 'available': True, 'value': '73', 'number': 73}]}
+            metrics.call('samples', sample, telemetry_session)
+            assert any(row['value'] == '73' for row in browser.get('sources')['sources'])
+            runner = AgentOutput(sender, output_session, native(output_body['agent_id']))
+            cleanup.callback(runner.close)
+            state = eventually(lambda: browser.get('status') if len(browser.get('status')['panels']) == 4 else None)
+            remote = [row for row in state['panels'] if row['display_ref']['agent_id'] == output_body['agent_id']]
+            assert len(remote) == 2
+            engine_id = state['agent']['agent_id']
+            widgets = []
+            for index, owner in enumerate((engine_id, telemetry_body['agent_id'])):
+                widgets.append({'id': f'cpu-{index}', 'kind': 'READOUT', 'label': f'CPU {index}', 'value': '',
+                                'unit': '%', 'x': index * 240, 'y': 0, 'w': 240, 'h': 120,
+                                'source_ref': asdict(SourceRef(owner, 'system-monitor', 'CPU LOAD %'))})
+            write_json(output / 'library/canvases/mixed.canvas.json', {
+                'format': 'ax206-canvas', 'version': 1, 'name': 'Mixed hosts', 'size': [480, 320], 'widgets': widgets})
+            design = next(row for row in browser.get('designs')['designs'] if row['name'] == 'Mixed hosts')
+
+            def push(reference):
+                current = browser.get('status')
+                response = browser.call('/api/v1/push', 'POST', {
+                    'epoch': current['epoch'], 'revision': current['revision'],
+                    'display_ref': reference, 'design_id': design['id']}, {'Idempotency-Key': str(uuid4())})
+                assert response[0] == 200, response
+
+            pushed_at = time.monotonic()
+            for row in remote:
+                push(row['display_ref'])
+            push(next(row['display_ref'] for row in state['panels']
+                      if row['display_ref']['agent_id'] == engine_id and row['display_ref']['device_key'] == KEYS[0]))
+            eventually(lambda: write_count(sink, KEYS[1]) >= 1)
+            first_delivery_seconds = sink[KEYS[1]].times[0] - pushed_at
+            eventually(lambda: write_count(local_devices, KEYS[0]) >= 1)
+            assert write_count(sink, KEYS[0]) == 0
+            assert len(sink[KEYS[1]].last_frame) == 480 * 320 * 2
+            preview = browser.get('preview?' + urlencode({
+                'design_id': design['id'], 'device_key': KEYS[1],
+                'agent_id': output_body['agent_id'], 'driver': 'ax206'}))
+            assert preview.startswith(b'\x89PNG')
+            eventually(lambda: any(row['last_write'] for row in browser.get('status')['panels']
+                                    if row['display_ref']['agent_id'] == output_body['agent_id']))
+            eventually(lambda: next(row for row in browser.get('sources')['sources']
+                                     if row['source_ref']['agent_id'] == telemetry_body['agent_id'])['state'] == 'stale')
+            before = write_count(sink, KEYS[1])
+            eventually(lambda: write_count(sink, KEYS[1]) > before)
+            block.set()
+            runner.close()
+            current = browser.get('status')
+            assert browser.call('/api/v1/stop', 'POST', {name: current[name] for name in ('epoch', 'revision')},
+                                {'Idempotency-Key': str(uuid4())})[0] == 200
+        traffic = read_json(output / 'state/service-verification.json')['pairing_traffic']
+        assert traffic['frames_returned'] >= 2
+        assert traffic['encoded_frame_bytes'] >= 2 * 409600
+        times = sink[KEYS[1]].times
+        write_json(output.parent / 'paired-performance.json', {
+            'first_remote_delivery_seconds': first_delivery_seconds,
+            'healthy_remote_intervals_seconds': [after - before for before, after in zip(times, times[1:])],
+            'traffic': traffic, 'driver': 'fake AX206', 'transport': 'real TLS'})
+        # Restart preserves remote identities but cannot restore output stopped offline.
+        with service(stage) as (browser, code, _attached, _local_devices):
+            browser.unlock(code)
+            assert len(browser.get('status')['panels']) == 4
+            assert not any(row['assignment'] for row in browser.get('status')['panels'])
+            session = sender.call('connect', output_body)['session']
+            restored = AgentOutput(sender, session, native(output_body['agent_id']))
+            try:
+                time.sleep(.3)
+                assert not any(panel.events for panel in sink.values() if getattr(panel, '_open', False))
+            finally:
+                restored.close()
