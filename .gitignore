@@ -12,3 +12,7 @@ plugins.json
 logs/
 .ai/tmp/
 .studio-activate
+agent-identity.json
+pairing/
+*.key.pem
+**/layouts/assignments.json

@@ -36,6 +36,26 @@ def clean_widgets(raw, *, _children=False, _depth=0, _budget=None):
             raise ValueError('Saved widget IDs must be unique.')
         ids.add(widget['id'])
         widget['kind'] = item['kind']
+        for key in ('source_ref', 'secondary_source_ref'):
+            if key in item:
+                from uuid import UUID
+
+                ref = item[key]
+                try:
+                    valid = (isinstance(ref, dict) and set(ref) == {'version', 'agent_id', 'plugin_id', 'source_id'} and
+                             type(ref['version']) is int and ref['version'] == 1 and
+                             isinstance(ref['agent_id'], str) and str(UUID(ref['agent_id'])) == ref['agent_id'] and
+                             (ref['plugin_id'] is None or isinstance(ref['plugin_id'], str) and 0 < len(ref['plugin_id']) <= 64) and
+                             isinstance(ref['source_id'], str) and 0 < len(ref['source_id']) <= 256 and
+                             widget['kind'] != 'COMPOUND')
+                except ValueError:
+                    valid = False
+                if not valid:
+                    raise ValueError('Invalid qualified widget source.')
+                widget[key] = dict(ref)
+                widget['source' if key == 'source_ref' else 'secondary_source'] = ref['source_id']
+                if key == 'source_ref':
+                    widget['plugin'] = ref['plugin_id'] or ''
         if widget['kind'] == 'COMPOUND' and _depth >= MAX_DEPTH:
             raise ValueError('Compounds may be nested at most four levels deep.')
         for key in ('x', 'y', 'w', 'h'):

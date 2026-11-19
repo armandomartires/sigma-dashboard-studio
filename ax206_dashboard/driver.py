@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import logging
 import threading
+from contextlib import ExitStack
 from typing import Protocol
 
 import ax206_dashboard.log  # noqa: F401  null handler until configure_logging
@@ -37,8 +38,10 @@ class DisplaySessions:
         self.panels = {}
         self.locks = {}
 
-    def _use(self, key, action) -> None:
+    def _use(self, key, action, cancelled=None) -> None:
         with self.locks.setdefault(key, threading.Lock()):
+            if cancelled is not None and cancelled():
+                return
             panel = self.panels.get(key)
             if panel is None:
                 panel = self.factory(key)
@@ -49,7 +52,8 @@ class DisplaySessions:
                     raise
                 self.panels[key] = panel
             try:
-                action(panel)
+                if cancelled is None or not cancelled():
+                    action(panel)
             except Exception:
                 self.panels.pop(key, None)
                 try:
@@ -58,18 +62,24 @@ class DisplaySessions:
                     log.exception("release failed for %s", key)
                 raise
 
-    def show(self, key, pixels) -> None:
-        self._use(key, lambda panel: panel.show_frame(pixels))
+    def show(self, key, pixels, *, cancelled=None) -> None:
+        self._use(key, lambda panel: panel.show_frame(pixels), cancelled)
 
     def fill(self, key, rgb) -> None:
         self._use(key, lambda panel: panel.fill(*rgb))
 
-    def close(self) -> None:
-        for key in list(self.panels):
-            with self.locks[key]:
+    def release(self, key) -> None:
+        lock = self.locks.get(key)
+        if lock is not None:
+            with lock:
                 panel = self.panels.pop(key, None)
                 if panel is not None:
                     panel.close()
+
+    def close(self) -> None:
+        with ExitStack() as cleanup:
+            for key in list(self.panels):
+                cleanup.callback(self.release, key)
 
 
 def fill_one(display: Display, red: int, green: int, blue: int) -> str:

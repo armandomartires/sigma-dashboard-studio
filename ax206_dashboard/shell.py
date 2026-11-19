@@ -119,6 +119,8 @@ class StudioWindow:
         self._title.pack(side="left")
         if engine is not None:
             self._button(header, "RESTART ENGINE", self._restart_engine, small=True).pack(side="right", padx=12)
+            if getattr(engine, 'restart_agent', None) is not None:
+                self._button(header, "RESTART AGENT", self._restart_agent, small=True).pack(side="right", padx=4)
         self._paint_chrome()
         self.status = tk.Label(main, text="", bg=self.p.bg, fg=self.p.amber, font=DATA, anchor="w")
         self.status.pack(fill="x", padx=24, pady=(12, 0))
@@ -154,6 +156,13 @@ class StudioWindow:
             self.status.configure(text="Engine restarted; active designs restored.")
         except Exception as exc:
             self.status.configure(text=f"Engine restart failed: {exc}")
+
+    def _restart_agent(self) -> None:
+        try:
+            self.live_dashboards.restart_agent()
+            self.status.configure(text="Local agent restarted; engine assignments restored.")
+        except (OSError, RuntimeError, ValueError) as exc:
+            self.status.configure(text=f"Local agent restart failed: {exc}")
 
     def show(self, page: str) -> None:
         log.debug("show page %s", page)
@@ -680,11 +689,19 @@ class StudioWindow:
         if not name:
             self._act("Select a target display first.")
             return
-        self.live_dashboards.start(name, self.designer_page.widgets)
+        try:
+            self.live_dashboards.start(name, self.designer_page.widgets)
+        except (OSError, RuntimeError, ValueError, StopIteration) as exc:
+            self.status.configure(text=f"Could not push {name}: {exc or 'Display is no longer saved.'}")
+            return
         self.status.configure(text=f"Live updates: {name} · every second")
 
     def _stop_live(self) -> None:
-        self.live_dashboards.stop()
+        try:
+            self.live_dashboards.stop()
+        except (OSError, RuntimeError, ValueError) as exc:
+            self.status.configure(text=f"Could not stop updates: {exc}")
+            return
         self.mosaic_page.stop_updates()
         self.status.configure(text="Live updates stopped.")
 
@@ -753,7 +770,8 @@ class StudioWindow:
         if widgets is None:
             widgets = self.designer_page.widgets
         try:
-            self.live_dashboards.start_mosaic(arrangement, widgets, panels, revision, excluded=excluded)
+            options = {'name': self.mosaic_name.get()} if getattr(self.live_dashboards, 'owns_assignments', False) else {}
+            self.live_dashboards.start_mosaic(arrangement, widgets, panels, revision, excluded=excluded, **options)
         except Exception as exc:
             self.status.configure(text=f"Mosaic could not start: {exc}")
             return str(exc) or type(exc).__name__

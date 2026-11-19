@@ -3,16 +3,19 @@
 from __future__ import annotations
 
 import base64
+from contextlib import ExitStack
 from dataclasses import asdict
 import json
+from pathlib import Path
 import queue
 import sys
 import threading
 from types import SimpleNamespace
 
-from ax206_dashboard.live import LiveDashboards
-from ax206_dashboard.mosaic import MosaicArrangement
+from ax206_dashboard.assignments import Assignments
+from ax206_dashboard.local_agent import LocalAgent
 from ax206_dashboard.sensors import SensorFeed
+from ax206_dashboard.weather import WeatherFeed
 
 
 def _sweep_message(sweep, include_weather=False):
@@ -22,35 +25,62 @@ def _sweep_message(sweep, include_weather=False):
     return result
 
 
-def serve(input_stream, output_stream, *, fake=False):
+def serve(input_stream, output_stream, *, fake=False, agent=None, agent_factory=None):
     import logging
     logger = logging.getLogger('ax206_dashboard')
-    logger.setLevel(logging.WARNING)
+    previous_level = logger.level
     handler = logging.StreamHandler(sys.stderr)
     handler.setFormatter(logging.Formatter('%(asctime)s %(name)s %(levelname)s %(message)s'))
-    logger.addHandler(handler)
-    from ax206_dashboard.ax206 import AX206Display, list_attached_panels
-    from ax206_dashboard.driver import DisplaySessions
-    from ax206_dashboard.present import dashboard_frame, present_frame
+    from ax206_dashboard.present import present_frame
 
-    panels = {}
     fields = ()
-    sessions = DisplaySessions(lambda key: AX206Display(key=key))
-    sampler = SensorFeed(hardware=not fake)
+    installation = Path.cwd()
+    if agent_factory is None:
+        if fake:
+            seed = agent if agent is not None else LocalAgent.fake('fake-local-agent')
+            agent = seed
+            agent_factory = lambda: LocalAgent.fake(seed.agent_id)
+        else:
+            agent_factory = lambda: LocalAgent.for_installation(installation)
+    if agent is None:
+        agent = agent_factory()
+    agent_id = agent.agent_id
+    weather = WeatherFeed()
+    sampler = SensorFeed(hardware=not fake, weather=weather, sampler=agent)
+    assignments = Assignments(sampler, agent_id)
+    assignments.connect(agent)
     subscribed = False
     weather_configured = False
     last_sequence = -1
-    last_mosaic_update = None
+
+    def connected_agent():
+        if agent is None:
+            raise RuntimeError('Local agent is disconnected.')
+        return agent
+
+    def disconnect():
+        nonlocal agent
+        if agent is not None:
+            assignments.disconnect()
+            previous, agent = agent, None
+            sampler.replace_sampler(LocalAgent(agent_id))
+            previous.close()
+
+    def connect():
+        nonlocal agent
+        if agent is None:
+            candidate = agent_factory()
+            if candidate.agent_id != agent_id:
+                candidate.close()
+                raise ValueError('Replacement agent must use the installation identity.')
+            sampler.replace_sampler(candidate)
+            agent = candidate
+            assignments.connect(agent)
 
     def show(key, pixels):
-        if not fake:
-            sessions.show(key, pixels)
+        current = connected_agent()
+        current.show(current.display_ref(key), pixels)
 
-    def send(name, widgets):
-        panel = panels[name]
-        show(panel['key'], dashboard_frame(widgets, backlight=panel['backlight'], orientation=panel['orientation']))
-
-    live = LiveDashboards(send, sampler_factory=lambda: sampler, show_mosaic=show)
     commands = queue.Queue()
 
     def receive():
@@ -64,8 +94,10 @@ def serve(input_stream, output_stream, *, fake=False):
         output_stream.write(json.dumps(message, ensure_ascii=True) + '\n')
         output_stream.flush()
 
-    threading.Thread(target=receive, daemon=True).start()
+    logger.setLevel(logging.WARNING)
+    logger.addHandler(handler)
     try:
+        threading.Thread(target=receive, daemon=True).start()
         while True:
             try:
                 command = commands.get(timeout=.05)
@@ -79,41 +111,52 @@ def serve(input_stream, output_stream, *, fake=False):
                     result = None
                     if op == 'ping':
                         result = 'ready'
+                    elif op == 'agent_status':
+                        result = (agent if agent is not None else LocalAgent(agent_id)).status()
+                    elif op in ('agent_disconnect', 'agent_connect', 'restart_agent'):
+                        if op != 'agent_connect':
+                            disconnect()
+                        if op != 'agent_disconnect':
+                            connect()
+                        result = assignments.view()
+                    elif op == 'attach_assignments':
+                        result = assignments.attach(command['folder'], restore=command['restore'], panels=command['panels'])
+                    elif op == 'switch_assignment_library':
+                        result = assignments.switch_library(command['folder'])
+                    elif op == 'assignment_state':
+                        result = assignments.view()
+                    elif op == 'sync_assignment_panels':
+                        result = assignments.reconcile(command['panels'])
                     elif op == 'subscribe':
                         subscribed = True
                     elif op == 'hardware_rows':
-                        from ax206_dashboard.hardware import monitor
-                        monitor.inject(command['rows'])
+                        if agent is not None:
+                            agent.inject_hardware(command['rows'])
                     elif op == 'fields':
                         fields = tuple(SimpleNamespace(field=SimpleNamespace(**item['field']), smoothing=item['smoothing'], sample_ms=item.get('sample_ms', 1000), include_ipv6=item.get('include_ipv6', False), plugin_id=item.get('plugin_id', '')) for item in command['fields'])
                         sampler.configure(fields)
                     elif op == 'weather':
                         weather_configured = True
-                        sampler.weather.configure(dict(command['config'], enabled=False) if fake else command['config'])
+                        weather.configure(dict(command['config'], enabled=False) if fake else command['config'])
                     elif op == 'start':
-                        panels[command['panel']['name']] = command['panel']
-                        live.start(command['panel']['name'], command['widgets'])
+                        result = assignments.start(command['panel'], command['widgets'])
                     elif op == 'stop':
-                        if command.get('name'):
-                            live.stop_targets((command['name'],))
-                        else:
-                            live.stop()
+                        result = assignments.stop(command.get('name'))
                     elif op == 'mosaic':
-                        arrangement = MosaicArrangement.from_record(command['arrangement'])
-                        live.start_mosaic(arrangement, command['widgets'], command['panels'],
-                                          command['revision'], command.get('excluded', ()), command.get('retrying', ()))
+                        result = assignments.start_mosaic(command['arrangement'], command['widgets'], command['panels'],
+                                                          command.get('excluded', ()))
                     elif op == 'retry_mosaic':
-                        live.retry_mosaic(command['name'], command['panel'], command['revision'])
+                        result = assignments.retry_mosaic(command['name'], command['panel'])
                     elif op == 'scan':
-                        result = [] if fake else [asdict(row) for row in list_attached_panels()]
+                        result = [asdict(display.sighting) for display in agent.discover_displays()] if agent else []
                     elif op == 'show':
                         show(command['key'], base64.b64decode(command['pixels']))
                     elif op == 'present':
                         panel = SimpleNamespace(**command['panel'])
                         show(panel.key, present_frame(panel, text=command['text']))
                     elif op == 'paint':
-                        if not fake:
-                            sessions.fill(command['key'], command['rgb'])
+                        current = connected_agent()
+                        current.paint(current.display_ref(command['key']), command['rgb'])
                     elif op == 'sample':
                         result = _sweep_message(sampler.read(hardware=command['hardware']), weather_configured)
                     else:
@@ -122,23 +165,31 @@ def serve(input_stream, output_stream, *, fake=False):
                         emit({'id': command['id'], 'result': result})
                 except Exception as exc:
                     emit({'id': command.get('id'), 'error': str(exc)})
-            for name, error, readings, values in live.tick(fields):
+            frames, mosaic = assignments.tick(fields)
+            for name, error, readings, values in frames:
                 emit({'event': 'frame', 'name': name, 'error': error,
+                      'revision': assignments.state['targets'][name]['revision'], 'generation': assignments.generation,
                       'readings': {key: asdict(value) for key, value in readings.items()}, 'values': values})
-            if live.mosaic_update is not last_mosaic_update:
-                last_mosaic_update = live.mosaic_update
-                if last_mosaic_update is not None:
-                    emit({'event': 'mosaic', **last_mosaic_update})
+            if mosaic is not None:
+                emit({'event': 'mosaic', **mosaic})
             if subscribed and sampler.sequence != last_sequence:
                 last_sequence = sampler.sequence
-                emit({'event': 'telemetry', 'sweep': _sweep_message(sampler.latest, weather_configured)})
+                emit({'event': 'telemetry', 'sweep': _sweep_message(sampler.read(), weather_configured)})
     finally:
-        live.close()
-        sessions.close()
-        sampler.close()
-        from ax206_dashboard.hardware import monitor
-        monitor.close()
+        with ExitStack() as cleanup:
+            cleanup.callback(logger.setLevel, previous_level)
+            cleanup.callback(logger.removeHandler, handler)
+            if agent is not None:
+                cleanup.callback(agent.close)
+            cleanup.callback(sampler.close)
+            assignments.disconnect()
 
 
 if __name__ == '__main__':
-    serve(sys.stdin, sys.stdout, fake='--fake' in sys.argv)
+    if '--fake' in sys.argv:
+        serve(sys.stdin, sys.stdout, fake=True)
+    else:
+        from ax206_dashboard.windows_output import windows_output
+
+        with windows_output():
+            serve(sys.stdin, sys.stdout)

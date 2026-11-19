@@ -388,9 +388,9 @@ def _refresh_inventory():
         _inventory_cache = rows
 
 
-def poll_hardware():
+def poll_hardware(reader=None):
     global _inventory_at, _inventory_thread, _network_at, _network_thread
-    found = libre_rows(monitor.read())
+    found = libre_rows((monitor if reader is None else reader).read())
     executable = shutil.which('nvidia-smi')
     if executable:
         text = command([executable, '--query-gpu=name,uuid,utilization.gpu,temperature.gpu,memory.total,memory.used', '--format=csv,noheader,nounits'])

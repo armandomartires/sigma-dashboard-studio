@@ -160,7 +160,12 @@ def test_normal_ui_entry_schedules_automatic_sensors_and_separate_preview_render
     monkeypatch.setattr(windows_startup, 'SingleInstance', lambda path: SimpleNamespace(acquire=lambda: True, marker=None, close=lambda: None))
     engine = SimpleNamespace(scan=lambda: [], paint=lambda *args: None, show=lambda *args: None,
                              present=lambda *args: None, close=lambda: calls.append('engine-close'))
-    monkeypatch.setattr('ax206_dashboard.engine_client.EngineClient', lambda *args: engine)
+    def engine_client(*args, **kwargs):
+        assert kwargs['library_folder'] == settings.library_folder
+        assert kwargs['restore'] == settings.restore_dashboards
+        return engine
+
+    monkeypatch.setattr('ax206_dashboard.engine_client.EngineClient', engine_client)
     monkeypatch.setattr(studio, 'Studio', lambda *args, **kwargs: SimpleNamespace(scan=lambda: None))
     renderer = SimpleNamespace(close=lambda: calls.append('renderer-close'))
     monkeypatch.setattr(preview_render, 'PreviewRenderer', lambda owner: renderer)
@@ -171,6 +176,7 @@ def test_normal_ui_entry_schedules_automatic_sensors_and_separate_preview_render
     monkeypatch.setattr(desktop, 'DesktopRuntime', lambda *args, **kwargs: SimpleNamespace(
         apply=lambda: None, start=lambda: calls.append('desktop-start'), close=lambda: None))
     monkeypatch.setattr(sensor_setup_ui, 'SensorStartup', lambda page: SimpleNamespace(start=lambda: calls.append('sensors-start')))
-    ui.run_ui(store=SimpleNamespace(displays=[]), settings=AppSettings(None))
+    settings = AppSettings(None)
+    ui.run_ui(store=SimpleNamespace(displays=[]), settings=settings)
     assert calls.index('desktop-start') < calls.index('sensors-start')
     assert 'renderer-close' in calls and 'engine-close' in calls

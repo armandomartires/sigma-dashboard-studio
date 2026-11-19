@@ -2,6 +2,7 @@
 
 from types import SimpleNamespace
 from threading import Event
+from queue import SimpleQueue
 
 from ax206_dashboard.live import LiveDashboards
 
@@ -9,6 +10,33 @@ from ax206_dashboard.live import LiveDashboards
 def _complete(live):
     result = live.results.get(timeout=3)
     live.results.put(result)
+
+
+def test_completed_write_does_not_block_next_tick_while_worker_exits():
+    first, second, release = Event(), Event(), Event()
+    queue = SimpleQueue()
+
+    def publish(result):
+        queue.put(result)
+        if not first.is_set():
+            first.set()
+            assert release.wait(5)
+        else:
+            second.set()
+
+    now = [0]
+    live = LiveDashboards(lambda *_: None, clock=lambda: now[0])
+    live.results = SimpleNamespace(empty=queue.empty, get=queue.get, put=publish)
+    live.start('Left', [])
+    live.tick([])
+    try:
+        assert first.wait(3)
+        now[0] = 1
+        live.tick([])
+        assert second.wait(3)
+    finally:
+        release.set()
+        live.close()
 
 
 def test_live_samples_each_second_and_snapshots_layout():

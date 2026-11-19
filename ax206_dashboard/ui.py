@@ -364,7 +364,8 @@ def run_ui(
         if scan is None and paint is None:
             from ax206_dashboard.engine_client import EngineClient
 
-            engine = EngineClient(lambda: store.displays)
+            engine = EngineClient(lambda: store.displays, library_folder=settings.library_folder,
+                                  restore=settings.restore_dashboards)
             scan = engine.scan
             paint = engine.paint
         if scan is None:

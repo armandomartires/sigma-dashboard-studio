@@ -328,11 +328,15 @@ class MosaicPage:
         error = self.shell._push_mosaic(arrangement, revision, widgets=widgets, excluded=excluded)
         if error:
             return
+        if widgets is None:
+            widgets = self.shell.designer_page.widgets
+        output = getattr(self.shell, 'live_dashboards', None)
+        self._show_pushed(arrangement, widgets, getattr(output, 'mosaic_revision', revision))
+
+    def _show_pushed(self, arrangement, widgets, revision):
         self._revision = revision
         self._live_arrangement = arrangement
         self._live_name = self.shell.mosaic_name.get()
-        if widgets is None:
-            widgets = self.shell.designer_page.widgets
         self._pushed_layout = layout_copy(widgets, signature=True)
         self._live_update = None
         self.live_status.configure(text="STARTING")
@@ -343,7 +347,7 @@ class MosaicPage:
         revision = self._revision + 1
         update = self.shell._retry_mosaic(name, revision)
         if update is not None:
-            self._revision = revision
+            self._revision = update['revision']
             self.apply_live_update(update)
 
     def session_state(self, active):
@@ -351,7 +355,7 @@ class MosaicPage:
             return {'arrangement': self._live_arrangement.record(self._live_name), 'active': active}
         return {'arrangement': self._arrangement().record(self.shell.mosaic_name.get()), 'active': None}
 
-    def restore_session(self, mosaic):
+    def restore_session(self, mosaic, *, revision=None):
         record = mosaic['arrangement']
         arrangement = MosaicArrangement.from_record(record)
         name = record['name']
@@ -359,7 +363,10 @@ class MosaicPage:
         self._saved = (name, saved) if saved is not None else None
         self._show_arrangement(name, arrangement)
         if mosaic['active'] is not None:
-            self._start_mosaic(arrangement, **mosaic['active'])
+            if revision is None:
+                self._start_mosaic(arrangement, **mosaic['active'])
+            else:
+                self._show_pushed(arrangement, mosaic['active']['widgets'], revision)
 
     def apply_live_update(self, update):
         if (self._live_arrangement is None or update['revision'] != self._revision

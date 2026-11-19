@@ -19,6 +19,7 @@ class _Target:
     sampler: object
     busy: bool = False
     due: float = 0
+    cancelled: threading.Event = field(default_factory=threading.Event)
 
 
 @dataclass
@@ -42,14 +43,17 @@ class _MosaicTarget:
 
 
 class LiveDashboards:
-    def __init__(self, send, sampler_factory=LiveSystemSampler, clock=time.monotonic, *, show_mosaic=None) -> None:
+    def __init__(self, send, sampler_factory=LiveSystemSampler, clock=time.monotonic, *, show_mosaic=None,
+                 guarded_send=None, guarded_mosaic=None) -> None:
         self.send = send
+        self.guarded_send = guarded_send
         self.sampler_factory = sampler_factory
         self.clock = clock
         self.targets: dict[str, _Target] = {}
         self.results = queue.SimpleQueue()
         self.workers = {}
         self.show_mosaic = show_mosaic
+        self.guarded_mosaic = guarded_mosaic
         self.mosaic_update = None
         self._mosaic = None
         self._mosaic_worker = None
@@ -67,23 +71,23 @@ class LiveDashboards:
             self._publish_mosaic(mosaic)
         previous = self.targets.get(name)
         if previous:
-            previous.widgets = deepcopy(widgets)
-            previous.due = 0
-        else:
-            self.targets[name] = _Target(deepcopy(widgets), self.sampler_factory())
+            previous.cancelled.set()
+        sampler = previous.sampler if previous else self.sampler_factory()
+        self.targets[name] = _Target(deepcopy(widgets), sampler)
 
     def stop(self) -> None:
         # An already running USB transaction finishes; no next frame is queued.
-        self.targets.clear()
+        self.stop_targets(tuple(self.targets))
         self._cancel_mosaic()
         self.mosaic_update = None
 
-    def start_mosaic(self, arrangement, widgets, panels, revision, excluded=(), retrying=()) -> None:
+    def start_mosaic(self, arrangement, widgets, panels, revision, excluded=(), retrying=(), *, results=None) -> None:
         self._cancel_mosaic()
         mosaic = _MosaicTarget(arrangement, deepcopy(widgets), deepcopy(panels), revision,
                                self.sampler_factory(), (), set(excluded))
         mosaic.inflight = self.stop_targets(mosaic.names())
         mosaic.pending.update(mosaic.excluded.intersection(retrying))
+        mosaic.results.update(results or {})
         self._mosaic = mosaic
         self.mosaic_update = None
 
@@ -132,6 +136,7 @@ class LiveDashboards:
                     if not mosaic.names():
                         mosaic.due = self.clock() + 1
                     mosaic.excluded.remove(name)
+                self.mosaic_writes[name] = error
                 self._publish_mosaic(mosaic)
         mosaic = self._mosaic
         if mosaic is None:
@@ -149,7 +154,7 @@ class LiveDashboards:
             worker.start()
 
     def _send_retry(self, mosaic, name, arrangement, panel, fields, inflight):
-        results = self._render_mosaic(mosaic, arrangement, {name: panel}, fields, inflight)
+        results = self._render_mosaic(mosaic, arrangement, {name: panel}, fields, inflight, retry=True)
         self._retry_results.put((mosaic, name, results.get(name, 'Retry cancelled.')))
 
     def _tick_mosaic(self, fields, now):
@@ -158,10 +163,11 @@ class LiveDashboards:
                 return
             self._mosaic_worker = None
             self._mosaic_busy.clear()
-            mosaic, results = self._mosaic_results.get_nowait()
-            if mosaic is self._mosaic:
+            mosaic, revision, results = self._mosaic_results.get_nowait()
+            if mosaic is self._mosaic and mosaic.revision == revision:
                 for name, error in results.items():
                     if name not in mosaic.excluded:
+                        self.mosaic_writes[name] = error
                         mosaic.results[name] = error
                         if error is not None:
                             mosaic.excluded.add(name)
@@ -181,17 +187,23 @@ class LiveDashboards:
         self._mosaic_worker.start()
 
     def _send_mosaic(self, mosaic, arrangement, fields, inflight):
+        revision = mosaic.revision
         results = self._render_mosaic(mosaic, arrangement, mosaic.panels, fields, inflight, mosaic.sampler)
-        self._mosaic_results.put((mosaic, results))
+        self._mosaic_results.put((mosaic, revision, results))
 
-    def _render_mosaic(self, mosaic, arrangement, panels, fields, inflight, sampler=None):
+    def _render_mosaic(self, mosaic, arrangement, panels, fields, inflight, sampler=None, *, retry=False):
         try:
+            revision = mosaic.revision
             widgets = deepcopy(mosaic.widgets)
             if sampler is None:
                 sampler = self.sampler_factory()
             refresh_widgets(widgets, fields, sampler)
-            return push_mosaic(arrangement, widgets, panels, self.show_mosaic,
-                               inflight=inflight, cancelled=mosaic.cancelled)
+            show = self.show_mosaic
+            if self.guarded_mosaic is not None:
+                show = lambda key, pixels: self.guarded_mosaic(key, pixels, revision, mosaic.cancelled.is_set)
+            return push_mosaic(arrangement, widgets, panels, show,
+                               inflight=inflight, cancelled=mosaic.cancelled,
+                               skip=lambda name: name not in mosaic.pending if retry else name in mosaic.excluded)
         except Exception as exc:
             return dict.fromkeys(arrangement.displays, str(exc) or type(exc).__name__)
 
@@ -199,7 +211,9 @@ class LiveDashboards:
         """Stop scheduling these streams and return writes still in flight."""
         workers = []
         for name in names:
-            self.targets.pop(name, None)
+            target = self.targets.pop(name, None)
+            if target is not None:
+                target.cancelled.set()
             if name in self.workers:
                 workers.append(self.workers[name])
         return tuple(workers)
@@ -217,10 +231,13 @@ class LiveDashboards:
     def tick(self, fields, *, blocked=()) -> list[tuple]:
         """Called on the UI thread. Workers never access Tk or the plugin library."""
         updates = []
+        self.mosaic_writes = {}
         while not self.results.empty():
             name, target, error, readings, values = self.results.get()
             if self.targets.get(name) is not target:
                 continue
+            # A published result means the driver is finished even if its thread is unwinding.
+            self.workers.pop(name, None)
             target.busy = False
             if error:
                 del self.targets[name]
@@ -246,7 +263,12 @@ class LiveDashboards:
         readings, values = {}, {}
         try:
             readings, values = refresh_widgets(widgets, fields, target.sampler)
-            error = self.send(name, widgets)
+            if self.guarded_send is not None:
+                error = self.guarded_send(name, widgets, target.cancelled)
+            elif not target.cancelled.is_set():
+                error = self.send(name, widgets)
+            else:
+                return
         except Exception as exc:
             error = str(exc)
         self.results.put((name, target, error, readings, values))
@@ -284,6 +306,11 @@ def refresh_widgets(widgets, fields, sampler):
         from ax206_dashboard.weather import widget_weather
         widget.update(widget_weather(widget, weather))
     from ax206_dashboard.compound import refresh_compounds, qualified_sweep
+    qualified = qualified_sweep(fields, readings)
     refresh_compounds(widgets, values, histories, numbers,
-                     qualified=qualified_sweep(fields, readings), network=network, weather=weather)
+                     qualified=qualified, network=network, weather=weather)
+    from ax206_dashboard.remote_telemetry import apply_remote_bindings
+
+    apply_remote_bindings(widgets, getattr(sampler, 'remote_sources', lambda: [])(),
+                          getattr(sampler, 'local_agent_id', None), qualified)
     return readings, values

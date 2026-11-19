@@ -79,7 +79,14 @@ class DesktopRuntime:
         if previous is None or previous['start_with_os'] != self.settings.start_with_os:
             self.startup.set_enabled(self.settings.start_with_os)
         if self.folder != folder:
+            switch_assignments = getattr(self.window.live_dashboards, 'switch_assignment_library', None)
             self.window.switch_library(folder)
+            if self.folder is not None and switch_assignments is not None:
+                try:
+                    switch_assignments(folder)
+                except (OSError, RuntimeError, ValueError):
+                    self.window.switch_library(self.folder)
+                    raise
             self.store = candidate
             self.folder = folder
             self.last_signature = None
@@ -108,6 +115,10 @@ class DesktopRuntime:
                         backup.write_bytes(self.store.path.read_bytes())
                     except OSError:
                         pass
+        assignment_error = getattr(self.window.live_dashboards, 'assignment_error', None)
+        if assignment_error:
+            applied = False
+            self.window.status.configure(text=f'Could not restore engine assignments: {assignment_error}')
         if applied and self.settings.start_minimized and self.tray is not None:
             self.root.withdraw()
         self.root.after(100, self.poll)
@@ -135,7 +146,12 @@ class DesktopRuntime:
 
     def restore(self):
         document = self.store.load()
+        output = self.window.live_dashboards
+        engine_owned = getattr(output, 'owns_assignments', False)
+        pushed = output.pushed_mosaic() if engine_owned else None
         if document is None:
+            if pushed is not None:
+                self.window.mosaic_page.restore_session(pushed, revision=output.mosaic_revision)
             return
         page = self.window.designer_page
         if hasattr(page, 'history'):
@@ -156,6 +172,12 @@ class DesktopRuntime:
         if self.window.preview_name is not self.window.target_name:
             self.window.preview_name.set(document.get('preview', ''))
         page._redraw()
+        if engine_owned:
+            if pushed is not None:
+                self.window.mosaic_page.restore_session(pushed, revision=output.mosaic_revision)
+            elif document.get('mosaic') is not None:
+                self.window.mosaic_page.restore_session({**document['mosaic'], 'active': None})
+            return
         saved = {item.name for item in self.window.studio.desk.store.displays}
         for name, widgets in document['active'].items():
             if name in saved:

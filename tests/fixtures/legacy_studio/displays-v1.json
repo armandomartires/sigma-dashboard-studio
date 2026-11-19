@@ -1,0 +1,16 @@
+{
+  "displays": [
+    {
+      "name": "Left",
+      "key": "port:2:8.1",
+      "backlight": 100,
+      "orientation": 0
+    },
+    {
+      "name": "Right",
+      "key": "port:2:8.4",
+      "backlight": 80,
+      "orientation": 180
+    }
+  ]
+}

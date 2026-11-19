@@ -1,0 +1,206 @@
+"""Loopback contract tests using the service runtime and two fake AX206 panels."""
+
+from contextlib import contextmanager, nullcontext
+from http.client import HTTPConnection
+import json
+from pathlib import Path
+import shutil
+import socket
+from threading import Event, Thread
+import time
+from urllib.parse import urlencode, urlsplit
+from uuid import uuid4
+
+import pytest
+
+from ax206_dashboard.compatibility import local_agent_id
+from ax206_dashboard.driver import DisplaySessions
+from ax206_dashboard.fake import FakeDisplay
+from ax206_dashboard.local_agent import LocalAgent
+from ax206_dashboard.panels import PanelSighting
+from ax206_dashboard.service_data import read_json, stage_import, write_json
+from ax206_dashboard.service_runtime import run_service
+from ax206_dashboard.studio_http import browser_access
+
+
+KEYS = ('port:2:8.1', 'port:2:8.4')
+
+
+def eventually(check, timeout=9):
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        result = check()
+        if result:
+            return result
+        time.sleep(.025)
+    pytest.fail('The expected Studio state did not arrive.')
+
+
+class Browser:
+    def __init__(self, url):
+        parts = urlsplit(url)
+        self.origin = f'{parts.scheme}://{parts.netloc}'
+        self.host = parts.netloc
+        self.token = None
+
+    def call(self, resource, method='GET', data=None, headers=None):
+        request = {}
+        if self.token:
+            request['Authorization'] = f'Bearer {self.token}'
+        if data is not None:
+            request.update({'Origin': self.origin, 'Content-Type': 'application/json'})
+        request.update(headers or {})
+        client = HTTPConnection(self.host, timeout=6)
+        try:
+            client.request(method, resource, json.dumps(data) if data is not None else None, request)
+            response = client.getresponse()
+            content = response.read()
+            if response.getheader('Content-Type', '').startswith('application/json'):
+                content = json.loads(content)
+            return response.status, content
+        finally:
+            client.close()
+
+    def get(self, resource):
+        status, data = self.call(f'/api/v1/{resource}')
+        assert status == 200, data
+        return data
+
+    def unlock(self, code):
+        status, data = self.call('/api/v1/session', 'POST', {'access_code': code})
+        assert status == 201, data
+        self.token = data['token']
+
+
+@pytest.fixture
+def stage(tmp_path):
+    source = tmp_path / 'Studio'
+    library = source / 'library'
+    canvases = library / 'canvases'
+    canvases.mkdir(parents=True)
+    legacy = Path(__file__).with_name('fixtures') / 'legacy_studio'
+    shutil.copyfile(legacy / 'displays-v1.json', source / 'displays.json')
+    template = next(Path(__file__).resolve().parents[1].glob('ax206_dashboard/templates/*.canvas.json'))
+    shutil.copyfile(template, canvases / 'operator.canvas.json')
+    write_json(source / 'settings.json', {'restore_dashboards': True, 'library_folder': str(library)})
+    write_json(source / 'plugins.json', {'weather': {'enabled': False}})
+    local_agent_id(source)
+    output = tmp_path / 'service'
+    stage_import(output, output, installation=source)
+    with socket.socket() as probe:
+        probe.bind(('127.0.0.1', 0))
+        port = probe.getsockname()[1]
+    config = output / 'config' / 'service.json'
+    write_json(config, {**read_json(config), 'browser_port': port})
+    return output, config, port
+
+
+@contextmanager
+def service(stage):
+    output, config, _port = stage
+    ready, stopped = Event(), Event()
+    attached = set(KEYS)
+    devices = {}
+    errors = []
+
+    def factory(state):
+        def device(key):
+            panel = FakeDisplay(key)
+            devices[key] = panel
+            return panel
+
+        return LocalAgent(local_agent_id(state), sessions=DisplaySessions(device),
+                          scan=lambda: [PanelSighting(key, None, key) for key in tuple(attached)])
+
+    def start():
+        try:
+            run_service(config, stopped, ready.set, identity={'fake': True}, ownership=nullcontext,
+                        agent_factory=factory, enable_browser=True)
+        except Exception as exc:
+            errors.append(exc)
+            ready.set()
+
+    thread = Thread(target=start, daemon=True)
+    thread.start()
+    try:
+        assert ready.wait(7) and not errors, errors
+        verification = read_json(output / 'state' / 'service-verification.json')
+        assert verification['browser']['state'] == 'listening', verification
+        browser = Browser(verification['browser']['url'])
+        yield browser, browser_access(output / 'state'), attached, devices
+    finally:
+        stopped.set()
+        thread.join(9)
+    assert not thread.is_alive() and not errors, errors
+
+
+def write_count(devices, key):
+    panel = devices.get(key)
+    return sum(isinstance(event, tuple) and event[0] == 'frame' for event in panel.events) if panel else 0
+
+
+def test_loopback_auth_supports_push_revision_preview_and_reconnect(stage):
+    with service(stage) as (browser, code, attached, devices):
+        entry_status, entry = browser.call('/')
+        assert entry_status == 200 and b'Unlock Studio' in entry
+        assert browser.call('/api/v1/status')[0] == 401
+        assert browser.call('/api/v1/session', 'POST', {'access_code': code}, {'Origin': 'https://other.invalid'})[0] == 403
+        assert browser.call('/api/v1/status', headers={'Host': 'other.invalid'})[0] == 403
+        assert browser.call('/api/v1/session', 'POST', {'access_code': 'wrong'})[0] == 401
+        unlocked = browser.call('/api/v1/stop', 'POST', {'epoch': 'fake', 'revision': 0})
+        assert unlocked[0] == 401 and not devices
+        browser.unlock(code)
+        before = browser.get('inventory')
+        assert len(before['panels']) == 2
+        assert browser.get('sources')['observed_at']
+        design = browser.get('designs')['designs'][0]
+        target = next(panel['display_ref'] for panel in before['panels'] if panel['display_ref']['device_key'] == KEYS[0])
+        preview = browser.get('preview?' + urlencode({'design_id': design['id'], 'device_key': KEYS[0]}))
+        assert preview.startswith(b'\x89PNG\r\n\x1a\n') and not devices
+        body = {'epoch': before['epoch'], 'revision': before['revision'], 'design_id': design['id'], 'display_ref': target}
+        identifier = {'Idempotency-Key': str(uuid4())}
+        response = browser.call('/api/v1/push', 'POST', body, identifier)
+        assert response[0] == 200, response
+        assert browser.call('/api/v1/push', 'POST', body, identifier) == response
+        assert browser.call('/api/v1/push', 'POST', body, {'Idempotency-Key': str(uuid4())})[1]['error']['code'] == 'stale_revision'
+        assert browser.call('/api/v1/stop', 'POST', {'epoch': before['epoch'], 'revision': response[1]['revision']},
+                            identifier)[1]['error']['code'] == 'idempotency_conflict'
+        with socket.create_connection(('127.0.0.1', stage[2]), timeout=2):
+            eventually(lambda: write_count(devices, KEYS[0]) >= 2)
+        assert KEYS[1] not in devices
+        after = browser.get('events?' + urlencode({'epoch': before['epoch'], 'after': before['cursor']}))
+        assert not after['reset'] and any(
+            row['last_write'] for event in after['events'] for row in event['status']['panels'])
+        attached.remove(KEYS[0])
+        eventually(lambda: not next(p['attached'] for p in browser.get('status')['panels'] if p['display_ref'] == target))
+        attached.add(KEYS[0])
+        eventually(lambda: next(p['attached'] for p in browser.get('status')['panels'] if p['display_ref'] == target))
+        old_session, old_status = browser.token, browser.get('status')
+
+    with service(stage) as (browser, code, _attached, devices):
+        browser.token = old_session
+        assert browser.call('/api/v1/status')[0] == 401
+        browser.unlock(code)
+        marker = browser.get('events?' + urlencode({'epoch': old_status['epoch'], 'after': old_status['cursor']}))
+        assert marker['reset'] and marker['epoch'] != old_status['epoch']
+        eventually(lambda: write_count(devices, KEYS[0]) > 0)
+        status = browser.get('status')
+        stop = browser.call('/api/v1/stop', 'POST', {key: status[key] for key in ('epoch', 'revision')},
+                            {'Idempotency-Key': str(uuid4())})
+        assert stop[0] == 200 and not any(panel['assignment'] for panel in browser.get('status')['panels'])
+
+    with service(stage) as (browser, code, _attached, devices):
+        browser.unlock(code)
+        assert not any(panel['assignment'] for panel in browser.get('status')['panels'])
+        time.sleep(.2)
+        assert not devices
+
+
+def test_busy_preferred_port_uses_another_loopback_port(stage):
+    with socket.socket() as blocker:
+        blocker.bind(('127.0.0.1', stage[2]))
+        blocker.listen()
+        with service(stage) as (browser, code, _attached, _devices):
+            assert browser.host.startswith('127.0.0.1:') and not browser.host.endswith(f':{stage[2]}')
+            browser.unlock(code)
+            assert len(browser.get('status')['panels']) == 2

@@ -1,10 +1,10 @@
-"""Studio-owned engine supervisor; design state survives child replacement."""
+"""Supervise the engine and project its assignment state into Studio."""
 
 from __future__ import annotations
 
 import base64
+from contextlib import suppress
 from dataclasses import asdict
-from copy import deepcopy
 import json
 from pathlib import Path
 import queue
@@ -22,11 +22,18 @@ from ax206_dashboard.sensors import Reading, Sweep
 
 WATCHED = ('engine.py', 'live.py', 'sensors.py', 'render.py', 'dashboard_art.py',
            'present.py', 'plate.py', 'ax206.py', 'driver.py', 'packets.py', 'plugins.py', 'hardware.py',
-           'interface_traffic.py', 'weather.py', 'mosaic.py')
+           'interface_traffic.py', 'weather.py', 'mosaic.py', 'local_agent.py', 'compatibility.py', 'assignments.py',
+           'windows_output.py')
+
+
+class EngineCommandError(RuntimeError):
+    """A command rejected by a running engine."""
 
 
 class EngineClient:
-    def __init__(self, panel_provider, *, watch=True, fake=False):
+    owns_assignments = True
+
+    def __init__(self, panel_provider, *, watch=True, fake=False, library_folder=None, restore=True):
         self.panel_provider = panel_provider
         self.watch = watch
         self.fake = fake
@@ -44,7 +51,15 @@ class EngineClient:
         self.telemetry = None
         self.sensor_reader = None
         self._hardware_sent = None
-        self._panels = {}
+        self._catalog = {}
+        self._target_revisions = {}
+        self._revision = self._generation = -1
+        self._temporary_library = tempfile.TemporaryDirectory(prefix='ax206-assignments-') if library_folder is None else None
+        self._library = Path(library_folder if library_folder is not None else self._temporary_library.name).expanduser().resolve()
+        self._restore = restore
+        self._attached = False
+        self._resume_after_command = False
+        self.assignment_error = None
         self._stderr = None
         self._signature = self._sources()
         self._changed_at = None
@@ -63,7 +78,7 @@ class EngineClient:
                 signature.append(None)
         return tuple(signature)
 
-    def _spawn(self):
+    def _spawn(self, *, paused=False):
         # A unique, unwritten cache prefix also avoids reading stale timestamp
         # bytecode after two same-size source saves within the same second.
         cache = str(Path(tempfile.gettempdir()) / ('ax206-engine-' + uuid.uuid4().hex))
@@ -84,17 +99,25 @@ class EngineClient:
         if self._weather is not None:
             self._write({'op': 'weather', 'config': self._weather})
         self._write({'op': 'subscribe'})
-        for name, widgets in list(self.targets.items()):
-            try:
-                panel = self._panel(name)
-            except StopIteration:
-                self.targets.pop(name)
-                continue
-            self._panels[name] = panel
-            self._write({'op': 'start', 'panel': panel, 'widgets': widgets})
-        if self._mosaic is not None:
-            update = self.mosaic_update or {}
-            self._write({**self._mosaic, 'retrying': update.get('pending', ())})
+        if paused:
+            self.request('agent_disconnect')
+        catalog = self._panel_catalog()
+        try:
+            view = self.request('attach_assignments', folder=str(self._library),
+                                restore=self._attached or self._restore, panels=catalog)
+        except EngineCommandError as exc:
+            self.assignment_error = str(exc)
+            view = self.request('assignment_state')
+        else:
+            self.assignment_error = None
+            self._attached = True
+        self._catalog = catalog
+        self._resume_after_command = paused
+        self._generation = -1
+        self._apply_assignments(view)
+
+    def _panel_catalog(self):
+        return json.loads(json.dumps({panel.name: asdict(panel) for panel in self.panel_provider()}))
 
     def _panel(self, name):
         return asdict(next(panel for panel in self.panel_provider() if panel.name == name))
@@ -120,7 +143,7 @@ class EngineClient:
             with self._lock:
                 for owner, pending in list(self._pending.values()):
                     if owner is process:
-                        pending.put({'error': 'Engine disconnected; restarting.'})
+                        pending.put({'disconnected': True})
 
     def _write(self, message):
         with self._lock:
@@ -137,42 +160,81 @@ class EngineClient:
             self._pending[ident] = (self.process, reply)
         try:
             self._write({'id': ident, 'op': op, **fields})
-            response = reply.get(timeout=60)
+            try:
+                response = reply.get(timeout=60)
+            except queue.Empty as exc:
+                raise RuntimeError(f'Engine did not acknowledge {op}.') from exc
+            if response.get('disconnected'):
+                raise RuntimeError('Engine disconnected; restarting.')
             if response.get('error'):
-                raise RuntimeError(response['error'])
+                raise EngineCommandError(response['error'])
             return response.get('result')
         finally:
             with self._lock:
                 self._pending.pop(ident, None)
 
+    def _apply_assignments(self, view):
+        targets = {}
+        for name, target in view['targets'].items():
+            cached = self.targets.get(name)
+            targets[name] = cached if cached == target['widgets'] else target['widgets']
+        self.targets = targets
+        self._target_revisions = {name: target['revision'] for name, target in view['targets'].items()}
+        changed_agent = self._generation != view['generation']
+        self._revision, self._generation = view['revision'], view['generation']
+        self._mosaic = view['mosaic']
+        self.mosaic_update = None
+        mosaic = self._mosaic
+        if (mosaic is not None and (mosaic['results'] or mosaic['pending'])
+                and (not view['connected'] or not changed_agent or mosaic['pending'])):
+            self.mosaic_update = {
+                'revision': mosaic['revision'],
+                'active': sorted(name for name, error in mosaic['results'].items()
+                                 if error is None and name not in mosaic['excluded'] and view['connected']),
+                'pending': mosaic['pending'], 'results': mosaic['results'], 'excluded': mosaic['excluded'],
+            }
+
+    def _assignment_command(self, op, **fields):
+        if self.process.poll() is not None and not self._closed:
+            self._terminate()
+            self._spawn(paused=True)
+        if self.assignment_error and op not in ('switch_assignment_library', 'agent_connect', 'agent_disconnect', 'restart_agent'):
+            raise RuntimeError(self.assignment_error)
+        self._apply_assignments(self.request(op, **fields))
+
     def start(self, name, widgets):
-        self._panel(name)
-        self.targets[name] = json.loads(json.dumps(widgets))
-        self._panels[name] = self._panel(name)
-        if self.process.poll() is None:
-            self._write({'op': 'start', 'panel': self._panels[name], 'widgets': self.targets[name]})
-        if self._mosaic is not None:
-            panel = self._mosaic['panels'].get(name)
-            if panel and panel['orientation'] in LANDSCAPE_ORIENTATIONS and name not in self._mosaic['excluded']:
-                self._mosaic['excluded'].append(name)
-            update = self.mosaic_update
-            if update:
-                self.mosaic_update = {
-                    **update,
-                    'active': [target for target in update['active'] if target != name],
-                    'pending': [target for target in update.get('pending', ()) if target != name],
-                    'results': {target: error for target, error in update['results'].items() if target != name},
-                }
+        self._assignment_command('start', panel=self._panel(name), widgets=widgets)
 
     def stop(self):
-        self.targets.clear()
-        self._mosaic = self.mosaic_update = None
-        if not self._closed and self.process.poll() is None:
-            self._write({'op': 'stop'})
+        if not self._closed:
+            self._assignment_command('stop')
 
     def restart(self):
         self._terminate()
         self._spawn()
+        if self.assignment_error:
+            raise RuntimeError(self.assignment_error)
+
+    def disconnect_agent(self):
+        self._assignment_command('agent_disconnect')
+        self._resume_after_command = False
+
+    def connect_agent(self):
+        self._assignment_command('agent_connect')
+        self._resume_after_command = False
+        self._hardware_sent = None
+
+    def restart_agent(self):
+        self._assignment_command('restart_agent')
+        self._resume_after_command = False
+        self._hardware_sent = None
+
+    def switch_assignment_library(self, folder):
+        if folder != self._library:
+            self._assignment_command('switch_assignment_library', folder=str(folder))
+            self._library = folder
+            self.assignment_error = None
+            self._attached = True
 
     def enable_hardware(self):
         from ax206_dashboard.sensor_setup import ElevatedReader
@@ -205,7 +267,8 @@ class EngineClient:
                 self.process.kill()
                 self.process.wait(timeout=1)
         if self.process and self.process.stdin:
-            self.process.stdin.close()
+            with suppress(OSError):
+                self.process.stdin.close()
 
     def close(self):
         with self._lock:
@@ -219,6 +282,9 @@ class EngineClient:
             reader.close()
         if self._stderr:
             self._stderr.close()
+        library = getattr(self, '_temporary_library', None)
+        if library is not None:
+            library.cleanup()
 
     def configure_weather(self, config):
         if config != self._weather:
@@ -248,17 +314,12 @@ class EngineClient:
             if rows is not None and stamp != self._hardware_sent:
                 self._write({'op': 'hardware_rows', 'rows': rows})
                 self._hardware_sent = stamp
-        for name in list(self.targets):
-            try:
-                panel = self._panel(name)
-            except StopIteration:
-                self.targets.pop(name)
-                if self.process.poll() is None:
-                    self._write({'op': 'stop', 'name': name})
-                continue
-            if panel != self._panels.get(name) and self.process.poll() is None:
-                self._panels[name] = panel
-                self._write({'op': 'start', 'panel': panel, 'widgets': self.targets[name]})
+        if self._resume_after_command:
+            self.connect_agent()
+        catalog = self._panel_catalog()
+        if catalog != self._catalog and self.process.poll() is None and self.assignment_error is None:
+            self._assignment_command('sync_assignment_panels', panels=catalog)
+            self._catalog = catalog
         packed = [asdict(item) for item in fields]
         if packed != self._fields:
             self._fields = packed
@@ -275,10 +336,9 @@ class EngineClient:
             if event.get('event') == 'mosaic':
                 self._accept_mosaic(event)
                 continue
-            if event['name'] not in self.targets:
+            if (event['name'] not in self.targets or event.get('generation') != self._generation
+                    or event.get('revision') != self._target_revisions[event['name']]):
                 continue
-            # Keep desired layouts even after a frame error. The engine stops
-            # that stream, but a later code restart must be able to restore it.
             readings = {key: Reading(**value) for key, value in event['readings'].items()}
             updates.append((event['name'], event['error'], readings, event['values']))
         return updates
@@ -292,59 +352,39 @@ class EngineClient:
     def show(self, key, pixels):
         self.request('show', key=key, pixels=base64.b64encode(pixels).decode('ascii'))
 
-    def start_mosaic(self, arrangement, widgets, panels, revision, excluded=()):
-        command = {'op': 'mosaic', 'arrangement': arrangement.record(''), 'widgets': deepcopy(widgets),
-                   'panels': deepcopy(panels), 'revision': revision, 'excluded': sorted(excluded)}
-        if self.process.poll() is None:
-            self._write(command)
-        # A later engine restart must not revive replaced Designer streams.
-        for name in arrangement.displays:
-            if name not in excluded and name in panels and panels[name]['orientation'] in LANDSCAPE_ORIENTATIONS:
-                self.targets.pop(name, None)
-        self._mosaic = command
-        self.mosaic_update = None
+    @property
+    def mosaic_revision(self):
+        return self._mosaic['revision'] if self._mosaic is not None else None
+
+    def start_mosaic(self, arrangement, widgets, panels, revision, excluded=(), *, name=''):
+        self._assignment_command('mosaic', arrangement=arrangement.record(name), widgets=widgets,
+                                 panels=panels, excluded=sorted(excluded))
+
+    def pushed_mosaic(self):
+        if self._mosaic is None:
+            return None
+        return {'arrangement': self._mosaic['arrangement'],
+                'active': {'widgets': self._mosaic['widgets'], 'excluded': self._mosaic['excluded']}}
 
     def mosaic_session(self):
         mosaic = self._mosaic
-        if mosaic is None:
+        if mosaic is None or not any(
+            name not in mosaic['excluded'] and panel['orientation'] in LANDSCAPE_ORIENTATIONS
+            for name, panel in mosaic['panels'].items()
+        ):
             return None
-        if not any(name not in mosaic['excluded'] and panel['orientation'] in LANDSCAPE_ORIENTATIONS
-                   for name, panel in mosaic['panels'].items()):
-            return None
-        return {'widgets': mosaic['widgets'], 'excluded': mosaic['excluded']}
+        return self.pushed_mosaic()['active']
 
     def retry_mosaic(self, name, panel, revision):
-        mosaic, update = self._mosaic, self.mosaic_update
-        if mosaic is None or update is None or not update['results'].get(name):
-            raise ValueError('This Mosaic slice is no longer available to retry.')
-        if name in self.targets:
-            raise ValueError('This panel has a Designer stream. Push Mosaic to take it back.')
-        if panel['orientation'] not in LANDSCAPE_ORIENTATIONS:
-            raise ValueError('Retry requires a landscape orientation.')
-        if self.process.poll() is None:
-            self._write({'op': 'retry_mosaic', 'name': name, 'panel': panel, 'revision': revision})
-        mosaic['revision'] = revision
-        mosaic['panels'][name] = deepcopy(panel)
-        results = {target: value for target, value in update['results'].items() if target != name}
-        self.mosaic_update = {**update, 'revision': revision, 'results': results,
-                              'pending': sorted({*update.get('pending', ()), name})}
+        self._assignment_command('retry_mosaic', name=name, panel=panel)
         return self.mosaic_update
 
     def _accept_mosaic(self, event):
-        mosaic = self._mosaic
-        if mosaic is None or mosaic['revision'] != event['revision']:
+        if (self._mosaic is None or self.mosaic_revision != event['revision']
+                or self._revision != event['assignment_revision'] or self._generation != event['generation']):
             return
-        # A locally requested Designer handoff can precede older events in the pipe.
-        retrying = set(self.mosaic_update.get('pending', ())) if self.mosaic_update else set()
-        requested = set(mosaic['excluded']) - set(event['excluded']) - retrying
-        active = set(event['active']) - requested - self.targets.keys()
-        pending = set(event.get('pending', ())) - self.targets.keys()
-        previous = self.mosaic_update['results'] if self.mosaic_update else {}
-        results = {name: error for name, error in previous.items() if error is not None and name not in self.targets}
-        results.update({name: error for name, error in event['results'].items()
-                        if name not in requested and name not in self.targets})
-        mosaic['excluded'] = sorted(requested | set(event['excluded']))
-        self.mosaic_update = {**event, 'active': sorted(active), 'pending': sorted(pending), 'results': results}
+        self._mosaic.update({key: event[key] for key in ('excluded', 'results', 'pending')})
+        self.mosaic_update = event
 
     def present(self, panel, *, text):
         self.request('present', panel=asdict(panel), text=text)

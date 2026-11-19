@@ -1,0 +1,296 @@
+{
+  "version": 1,
+  "widgets": [
+    {
+      "id": "system",
+      "kind": "COMPOUND",
+      "label": "SYSTEM B",
+      "x": 16,
+      "y": 16,
+      "w": 150,
+      "h": 110,
+      "compound": {
+        "version": 1,
+        "size": [
+          150,
+          110
+        ],
+        "children": [
+          {
+            "id": "cpu",
+            "kind": "READOUT",
+            "label": "DRAFT LOAD",
+            "x": 4,
+            "y": 4,
+            "w": 142,
+            "h": 50,
+            "value": "37",
+            "unit": "%",
+            "source": "CPU LOAD %",
+            "plugin": "system-monitor",
+            "style": {
+              "version": 1,
+              "elements": {
+                "value": {
+                  "align": "right"
+                }
+              }
+            }
+          },
+          {
+            "id": "status",
+            "kind": "COMPOUND",
+            "label": "STATUS",
+            "x": 4,
+            "y": 64,
+            "w": 142,
+            "h": 42,
+            "compound": {
+              "version": 1,
+              "size": [
+                142,
+                42
+              ],
+              "children": [
+                {
+                  "id": "host",
+                  "kind": "TEXT",
+                  "label": "HOST",
+                  "x": 2,
+                  "y": 2,
+                  "w": 138,
+                  "h": 38,
+                  "value": "LAB-AX206",
+                  "source": "HOST NAME",
+                  "plugin": "basic"
+                }
+              ]
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "traffic",
+      "kind": "SPARKLINE",
+      "label": "NET IN / OUT",
+      "x": 272,
+      "y": 168,
+      "w": 188,
+      "h": 128,
+      "value": "7.5",
+      "unit": "MB/S",
+      "source": "NET DOWN",
+      "secondary_source": "NET UP",
+      "plugin": "system-monitor",
+      "show_interface_name": false,
+      "show_ip_address": false
+    }
+  ],
+  "selected": "system",
+  "zoom": 150,
+  "target": "Right",
+  "preview": "Right",
+  "page": "designer",
+  "workspace_mode": "edit",
+  "canvas": null,
+  "active": {
+    "Right": [
+      {
+        "id": "system",
+        "kind": "COMPOUND",
+        "label": "SYSTEM A",
+        "x": 16,
+        "y": 16,
+        "w": 150,
+        "h": 110,
+        "compound": {
+          "version": 1,
+          "size": [
+            150,
+            110
+          ],
+          "children": [
+            {
+              "id": "cpu",
+              "kind": "READOUT",
+              "label": "CPU LOAD",
+              "x": 4,
+              "y": 4,
+              "w": 142,
+              "h": 50,
+              "value": "37",
+              "unit": "%",
+              "source": "CPU LOAD %",
+              "plugin": "system-monitor",
+              "style": {
+                "version": 1,
+                "elements": {
+                  "value": {
+                    "align": "right"
+                  }
+                }
+              }
+            },
+            {
+              "id": "status",
+              "kind": "COMPOUND",
+              "label": "STATUS",
+              "x": 4,
+              "y": 64,
+              "w": 142,
+              "h": 42,
+              "compound": {
+                "version": 1,
+                "size": [
+                  142,
+                  42
+                ],
+                "children": [
+                  {
+                    "id": "host",
+                    "kind": "TEXT",
+                    "label": "HOST",
+                    "x": 2,
+                    "y": 2,
+                    "w": 138,
+                    "h": 38,
+                    "value": "LAB-AX206",
+                    "source": "HOST NAME",
+                    "plugin": "basic"
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      },
+      {
+        "id": "traffic",
+        "kind": "SPARKLINE",
+        "label": "NET IN / OUT",
+        "x": 272,
+        "y": 48,
+        "w": 188,
+        "h": 128,
+        "value": "7.5",
+        "unit": "MB/S",
+        "source": "NET DOWN",
+        "secondary_source": "NET UP",
+        "plugin": "system-monitor",
+        "show_interface_name": false,
+        "show_ip_address": false
+      }
+    ]
+  },
+  "mosaic": {
+    "arrangement": {
+      "name": "Desk AX206 calibrated",
+      "layout": "2 \u00d7 1",
+      "canvas": "1062 \u00d7 320 PX",
+      "displays": [
+        "Left",
+        "Right"
+      ],
+      "layout_id": "2x1",
+      "slots": [
+        "Left",
+        "Right"
+      ],
+      "compensate": true,
+      "bezel_gap": 102
+    },
+    "active": {
+      "widgets": [
+        {
+          "id": "system",
+          "kind": "COMPOUND",
+          "label": "SYSTEM A",
+          "x": 16,
+          "y": 16,
+          "w": 150,
+          "h": 110,
+          "compound": {
+            "version": 1,
+            "size": [
+              150,
+              110
+            ],
+            "children": [
+              {
+                "id": "cpu",
+                "kind": "READOUT",
+                "label": "CPU LOAD",
+                "x": 4,
+                "y": 4,
+                "w": 142,
+                "h": 50,
+                "value": "37",
+                "unit": "%",
+                "source": "CPU LOAD %",
+                "plugin": "system-monitor",
+                "style": {
+                  "version": 1,
+                  "elements": {
+                    "value": {
+                      "align": "right"
+                    }
+                  }
+                }
+              },
+              {
+                "id": "status",
+                "kind": "COMPOUND",
+                "label": "STATUS",
+                "x": 4,
+                "y": 64,
+                "w": 142,
+                "h": 42,
+                "compound": {
+                  "version": 1,
+                  "size": [
+                    142,
+                    42
+                  ],
+                  "children": [
+                    {
+                      "id": "host",
+                      "kind": "TEXT",
+                      "label": "HOST",
+                      "x": 2,
+                      "y": 2,
+                      "w": 138,
+                      "h": 38,
+                      "value": "LAB-AX206",
+                      "source": "HOST NAME",
+                      "plugin": "basic"
+                    }
+                  ]
+                }
+              }
+            ]
+          }
+        },
+        {
+          "id": "traffic",
+          "kind": "SPARKLINE",
+          "label": "NET IN / OUT",
+          "x": 272,
+          "y": 48,
+          "w": 188,
+          "h": 128,
+          "value": "7.5",
+          "unit": "MB/S",
+          "source": "NET DOWN",
+          "secondary_source": "NET UP",
+          "plugin": "system-monitor",
+          "show_interface_name": false,
+          "show_ip_address": false
+        }
+      ],
+      "excluded": [
+        "Right"
+      ]
+    }
+  }
+}

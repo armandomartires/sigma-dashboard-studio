@@ -26,6 +26,16 @@ if not any(isinstance(handler, logging.NullHandler) for handler in _logger.handl
     _logger.addHandler(logging.NullHandler())
 
 
+class RetainingFileHandler(RotatingFileHandler):
+    keep_days = None
+
+    def doRollover(self):
+        super().doRollover()
+        if self.keep_days is not None:
+            path = Path(self.baseFilename)
+            prune_old_logs(path.parent, self.keep_days, filename=path.name)
+
+
 def normalize_level(level: str) -> str:
     name = level.strip().upper()
     if name == "WARN":
@@ -40,6 +50,8 @@ def configure_logging(
     log_dir: Path,
     max_bytes: int = 512_000,
     keep_days: int | None = None,
+    *,
+    filename: str = LOG_NAME,
 ) -> Path:
     """Replace the app handlers. Returns the log file path."""
 
@@ -47,16 +59,17 @@ def configure_logging(
     directory = Path(log_dir)
     directory.mkdir(parents=True, exist_ok=True)
     if keep_days is not None:
-        prune_old_logs(directory, keep_days)
-    path = directory / LOG_NAME
+        prune_old_logs(directory, keep_days, filename=filename)
+    path = directory / filename
     shutdown_logging()
     formatter = logging.Formatter(
         "%(asctime)s.%(msecs)03d %(levelname)-8s %(name)s %(funcName)s %(message)s",
         datefmt="%Y-%m-%d %H:%M:%S",
     )
-    file_handler = RotatingFileHandler(
+    file_handler = RetainingFileHandler(
         path, maxBytes=max(1, int(max_bytes)), backupCount=3, encoding="utf-8"
     )
+    file_handler.keep_days = keep_days
     console = logging.StreamHandler()
     for handler in (file_handler, console):
         handler.setFormatter(formatter)
@@ -90,7 +103,7 @@ def shutdown_logging() -> None:
             _logger.removeHandler(handler)
 
 
-def prune_old_logs(directory: Path, days: int) -> None:
+def prune_old_logs(directory: Path, days: int, *, filename: str = LOG_NAME) -> None:
     """Delete rotated logs older than `days`. The active log and other files stay."""
 
     if days < 1:
@@ -99,7 +112,7 @@ def prune_old_logs(directory: Path, days: int) -> None:
     if not folder.is_dir():
         return
     cutoff = time.time() - days * 86400
-    for path in folder.glob(f"{LOG_NAME}.*"):
+    for path in folder.glob(f"{filename}.*"):
         if not path.is_file() or path.is_symlink():
             continue
         try:

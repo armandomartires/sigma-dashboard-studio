@@ -21,7 +21,7 @@ cancelled. Pan centers are remembered separately for each compound in a bounded
 settings cache, with debounced navigation saves and a flush on editor close.
 See [Compound widgets](compound-widgets.md).
 
-Sessions save atomically after an edit settles for half a second, and when hiding or quitting. Sensor value/history changes alone do not rewrite the file. Pushed layouts are saved separately from newer editor changes. Stop Updates clears desired layouts. Missing saved displays are skipped on restore. Malformed sessions leave the default editor and an error message, with an invalid-file backup preserved before later autosaves. The file contains dashboard content, not settings or credentials. A sudden process/OS failure can lose edits within the debounce interval.
+Editor sessions save atomically after an edit settles for half a second, and when hiding or quitting. Sensor value/history changes alone do not rewrite the file. The engine saves pushed layouts and Stop independently when it acknowledges an output change. Missing saved displays are skipped on restore. Malformed editor sessions leave the default editor and an error message, with an invalid-file backup preserved before later autosaves. A sudden process/OS failure can lose draft edits within the debounce interval. See [engine assignments](engine-assignments.md).
 
 Changing General settings, resetting the section and importing settings all apply the runtime behavior. A persistence or runtime error is surfaced and the preference is rolled back. Startup and library changes take effect immediately; the minimized and restore preferences control the next launch. Existing true startup/tray defaults now take effect on launching this version.
 

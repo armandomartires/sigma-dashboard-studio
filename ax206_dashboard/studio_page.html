@@ -1,2 +1,77 @@
-The studio is the desktop window opened by python -m ax206_dashboard ui.
-This file is not served.
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>AX206 Studio</title>
+  <link rel="stylesheet" href="/studio.css">
+  <script src="/studio.js" defer></script>
+</head>
+<body>
+  <header class="masthead">
+    <div class="shell masthead-content">
+      <h1>AX206 <span>Studio</span></h1>
+      <span id="connection" class="connection" data-state="offline">Locked</span>
+    </div>
+  </header>
+  <main class="shell">
+    <section class="card access" id="access" aria-labelledby="access-title">
+      <h2 id="access-title">Unlock Studio</h2>
+      <p id="access-help">Open PowerShell as administrator in the project folder, then run this command. The Windows service must be installed and running.</p>
+      <div class="command-box">
+        <pre tabindex="0" aria-label="Browser access command"><code id="access-command">.\.venv\Scripts\python.exe -m ax206_dashboard.service_manage browser-access</code></pre>
+        <button id="copy-access-command" type="button" aria-describedby="command-copy-status">Copy command</button>
+      </div>
+      <p id="command-copy-status" class="notice" role="status"></p>
+      <form id="unlock" aria-labelledby="access-title">
+        <label for="code">Browser access code</label>
+        <input id="code" type="password" autocomplete="current-password" spellcheck="false" aria-describedby="access-help access-result" required>
+        <button type="submit" class="primary">Unlock Studio</button>
+      </form>
+      <p id="access-result" class="notice" role="status"></p>
+    </section>
+    <div id="workspace" hidden>
+      <div class="workbench">
+        <section class="card output" aria-labelledby="output-title">
+          <div class="section-header"><h2 id="output-title" tabindex="-1">Dashboard output</h2></div>
+          <div class="frame">
+            <p id="preview-status">Choose a saved design and a display.</p>
+            <img id="preview" width="480" height="320" alt="Rendered dashboard preview" hidden>
+          </div>
+          <form id="controls" aria-labelledby="output-title">
+            <div class="fields">
+              <div><label for="design">Saved design</label><select id="design" required><option value="">Choose a design</option></select></div>
+              <div><label for="target">Target display</label><select id="target" required><option value="">Choose a display</option></select></div>
+            </div>
+            <div class="actions">
+              <button id="push" class="primary" type="submit" disabled>Push dashboard</button>
+              <button id="stop" type="button" disabled>Stop all output</button>
+            </div>
+          </form>
+          <p id="action-status" class="notice" role="status"></p>
+        </section>
+        <section class="card inventory" aria-labelledby="inventory-title">
+          <div class="section-header"><h2 id="inventory-title">Displays</h2></div>
+          <p id="agent"></p>
+          <ul id="panels" class="panels"></ul>
+        </section>
+      </div>
+      <section class="card telemetry" aria-labelledby="telemetry-title">
+        <div class="section-header">
+          <h2 id="telemetry-title">Live sources</h2>
+          <span id="sample-time"></span>
+        </div>
+        <div class="fields">
+          <div><label for="source-agent">Source host</label><select id="source-agent"><option value="">All hosts</option></select></div>
+          <div><label for="source-choice">Source</label><select id="source-choice"><option value="">All sources</option></select></div>
+        </div>
+        <dl id="sources" class="sources"></dl>
+        <details id="source-details" hidden>
+          <summary>More sources</summary>
+          <dl id="more-sources" class="sources"></dl>
+        </details>
+      </section>
+    </div>
+  </main>
+</body>
+</html>

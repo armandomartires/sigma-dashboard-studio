@@ -96,6 +96,9 @@ class SystemSampler:
         self._sampled = {}
         self._latest_readings = {}
 
+    def configure(self, fields):
+        self.intervals = {item.field.id: item.sample_ms for item in fields}
+
     def read(self, hardware: bool = False) -> Sweep:
         now = time.monotonic()
         self._calls = [stamp for stamp in self._calls if now - stamp <= 60]
@@ -609,11 +612,11 @@ def _process_used() -> int | None:
     return int((usage.ru_utime + usage.ru_stime) * 1_000_000)
 
 
-def _hardware_sensors() -> dict[str, dict]:
+def _hardware_sensors(reader=None) -> dict[str, dict]:
     found: dict[str, dict] = {}
     if os.name == "nt":
         from ax206_dashboard.hardware import poll_hardware
-        found.update(poll_hardware())
+        found.update(poll_hardware(reader))
         if 'cpu-temp' not in found:
             found.update({key: value for key, value in _external_hardware().items() if key not in found})
         return found
@@ -730,8 +733,9 @@ def _pick(rows: list, sensor_type: str, hints: tuple[str, ...]) -> tuple[str, fl
 class LiveSystemSampler(SystemSampler):
     """Keep slow external hardware queries out of the frame deadline."""
 
-    def __init__(self) -> None:
+    def __init__(self, *, hardware_poll=None) -> None:
         super().__init__()
+        self._hardware_poll = hardware_poll
         self._hardware_thread = None
 
     def read(self, hardware: bool = False) -> Sweep:
@@ -744,7 +748,7 @@ class LiveSystemSampler(SystemSampler):
         try:
             # Replace the cache atomically; the frame worker reads the previous
             # complete hardware sample while external tools are running.
-            self.probe._hardware = _hardware_sensors()
+            self.probe._hardware = (self._hardware_poll or _hardware_sensors)()
         except Exception:
             log.exception("background hardware sample failed")
 
@@ -752,12 +756,20 @@ class LiveSystemSampler(SystemSampler):
 class SensorFeed:
     """One sampled timeline shared by every panel and the source inspector."""
 
-    def __init__(self, hardware=True, weather=None):
+    def __init__(self, hardware=True, weather=None, *, sampler=None, initial_fields=None):
         from ax206_dashboard.weather import WeatherFeed
         self.weather = weather if weather is not None else WeatherFeed()
-        self.sampler = LiveSystemSampler()
+        self.sampler = LiveSystemSampler() if sampler is None else sampler
+        self.local_agent_id = getattr(self.sampler, 'agent_id', None)
+        self._sampler_lock = threading.Lock()
+        self._fields = ()
         self.hardware = hardware
-        self.latest = self.sampler.read()
+        if initial_fields is None:
+            self.latest = self.sampler.read()
+        else:
+            self.configure(initial_fields)
+            # The service can restore assignments while Windows telemetry is still starting.
+            self.latest = Sweep({}, '—', 'Waiting for the first local sample.', 0)
         self.sequence = 0
         self.stopped = threading.Event()
         self.worker = threading.Thread(target=self._run, daemon=True)
@@ -766,19 +778,27 @@ class SensorFeed:
     def _run(self):
         while not self.stopped.is_set():
             started = time.monotonic()
-            sweep = self.sampler.read(hardware=self.hardware)
-            from ax206_dashboard.weather import weather_reading
-            state = self.weather.snapshot()
-            from dataclasses import replace
-            self.latest = replace(sweep, readings=dict(sweep.readings, outdoor=weather_reading(state)), weather=state)
+            with self._sampler_lock:
+                self.latest = self.sampler.read(hardware=self.hardware)
             self.sequence += 1
             self.stopped.wait(max(0, 1 - (time.monotonic() - started)))
 
     def read(self, hardware=False):
-        return self.latest
+        from dataclasses import replace
+        from ax206_dashboard.weather import weather_reading
+
+        sweep, state = self.latest, self.weather.snapshot()
+        return replace(sweep, readings=dict(sweep.readings, outdoor=weather_reading(state)), weather=state)
 
     def configure(self, fields):
-        self.sampler.intervals = {item.field.id: item.sample_ms for item in fields}
+        with self._sampler_lock:
+            self._fields = tuple(fields)
+            self.sampler.configure(self._fields)
+
+    def replace_sampler(self, sampler):
+        with self._sampler_lock:
+            sampler.configure(self._fields)
+            self.sampler = sampler
 
     def close(self):
         self.stopped.set()
