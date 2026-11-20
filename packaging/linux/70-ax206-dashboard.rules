@@ -1,0 +1,2 @@
+# Only AX206 USB devices, only the service group; no world-writable USB access.
+SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ATTR{idVendor}=="1908", ATTR{idProduct}=="0102", GROUP="ax206-dashboard", MODE="0660"

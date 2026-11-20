@@ -6,10 +6,12 @@ The default layout and sparkline history are examples.
 
 from __future__ import annotations
 
-import tkinter as tk
+from typing import TYPE_CHECKING
 import textwrap
-from tkinter import font as tkfont
 from datetime import datetime
+
+if TYPE_CHECKING:
+    import tkinter as tk
 
 DESIGN_W = 480
 DESIGN_H = 320
@@ -139,12 +141,12 @@ def _gauge(canvas, x, y, w, h, widget, backlight, tag) -> None:
     box = (x + pad, y + pad, x + w - pad, y + h - pad * 2)
     track = _dim("#3a4048", backlight)
     ink = _dim(widget.get("accent") or "#e8ecef", backlight)
-    canvas.create_arc(*box, start=225, extent=-270, style=tk.ARC, outline=track, width=max(2, int(min(w, h) * 0.04)), tags=tag)
+    canvas.create_arc(*box, start=225, extent=-270, style='arc', outline=track, width=max(2, int(min(w, h) * 0.04)), tags=tag)
     try:
         fraction = max(0.0, min(1.0, float(widget["value"]) / 100))
     except ValueError:
         fraction = 0
-    canvas.create_arc(*box, start=225, extent=-270 * fraction, style=tk.ARC, outline=ink, width=max(2, int(min(w, h) * 0.045)), tags=tag)
+    canvas.create_arc(*box, start=225, extent=-270 * fraction, style='arc', outline=ink, width=max(2, int(min(w, h) * 0.045)), tags=tag)
     size = max(8, int(h * 0.28))
     canvas.create_text((x + w / 2, y + h * 0.46), text=widget["value"], fill=ink, font=("Orbitron", size), tags=tag)
     canvas.create_text((x + w / 2, y + h * 0.82), text=widget["label"], fill=_dim("#7e8790", backlight), font=("Share Tech Mono", max(6, int(h * 0.09))), tags=tag)
@@ -311,6 +313,7 @@ def _text(canvas, x, y, w, h, widget, backlight, tag) -> None:
 def _text_size(canvas, text, font):
     if hasattr(canvas, 'text_size'):
         return canvas.text_size(text, font)
+    from tkinter import font as tkfont
     face = tkfont.Font(root=canvas, font=font)
     lines = text.splitlines() or ['']
     return max(face.measure(line) for line in lines), len(lines) * face.metrics('linespace')
