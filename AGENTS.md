@@ -59,6 +59,8 @@ The service optionally exposes a separate TLS agent endpoint with explicit one-u
 
 Browser Studio also provides canvas and template authoring, versioned library saves, nested compound drafts, saved widgets and defaults, data-source settings, and Mosaic calibration and independent slice retry. Canvas saves keep output assignments separate. Designer and Mosaic preview through the engine raster, and output commands run on the assignment owner. The S005 rehearsal exercised both physical AX206s from a copied installation and restored the installed service. See docs/browser-studio.md and docs/browser-cutover.md.
 
+The installed S005 engine passed both AX206 outputs under LocalService at startup and after restart. `studio.cmd` opens Browser Studio by default through the service-published loopback address. The address record contains the port and service process ID. Operators retrieve the access code separately. The desktop app remains available through `python -m ax206_dashboard ui`. This workstation service uses Manual startup.
+
 ## Environment
 
 The only tier is this workstation. Secrets live in a local `.env` (`secrets.conf`).

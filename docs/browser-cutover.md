@@ -1,5 +1,10 @@
 # Browser Studio cutover rehearsal
 
+The workstation cutover is complete. `studio.cmd` opens Browser Studio on
+the registered LocalService engine. The installed service retains Manual
+startup. This checkout's legacy desktop sign-in entry was disabled to avoid
+starting a second engine at sign-in.
+
 Run the rehearsal against a fresh copy of the desktop installation and
 selected library. The service import copies named canvases, saved compounds,
 defaults, allowed plugin settings, calibrations, display identities and
@@ -42,5 +47,12 @@ installation metadata.
 Close staged Browser Studio, stop the copied engine and confirm that it has
 released both display sessions. Restart the installed service with its
 original configuration. Check two fresh writes on each display, then reopen
-the original library in Desktop Studio to continue editing. The desktop
-launcher remains the default while the cutover decision is reviewed.
+the original library in Desktop Studio to continue editing.
+
+For installed-runtime rollback, stop the Windows service from an elevated
+shell. Move the current runtime aside and move the retained rollback runtime
+back to the managed Program Files `runtime` path. Start the service and check
+both saved outputs. Keep ProgramData in place so the original assignments and
+pairing configuration remain available. The deployment evidence records the
+rollback runtime path. Use `python -m ax206_dashboard ui` for explicit
+desktop access. Stop the service first if Desktop Studio needs USB ownership.

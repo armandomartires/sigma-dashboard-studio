@@ -4,6 +4,7 @@ from contextlib import ExitStack
 from datetime import datetime, timezone
 from errno import EADDRINUSE
 import logging
+import os
 import subprocess
 import time
 from tempfile import TemporaryDirectory
@@ -146,6 +147,13 @@ def run_service(config, stopped, ready, *, identity, agent_factory=LocalAgent.fo
             else:
                 resources.callback(server.close)
                 report['browser'] = {'state': 'listening', 'port': server.server_port, 'url': server.origin + '/'}
+                discovery = paths.state.parent / 'discovery'
+                if discovery.is_dir():
+                    try:
+                        write_json(discovery / 'browser.json', {'version': 1, 'pid': os.getpid(),
+                                                               'port': server.server_port})
+                    except OSError:
+                        log.exception('Studio could not publish its browser address.')
         write_json(report_path, report)
         log.info('Service initialized with %s saved displays. Privileged sensor reader unavailable in service mode.', len(panels))
         ready()

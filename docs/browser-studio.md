@@ -1,6 +1,11 @@
 # Local browser Studio
 
 The Windows service prefers `http://127.0.0.1:8765/` for the operator screen.
+Run `studio.cmd` to open the installed service in your default browser.
+Use `studio.cmd --print-url` to report the active loopback address. The
+launcher follows the service if it selects a different port. To open the
+desktop app explicitly, use `python -m ax206_dashboard ui`.
+
 The imported library supplies saved designs, reusable compounds, defaults and
 panel identities. Browser Studio provides output, Designer, Mosaic and data
 sources. See the [cutover checklist](browser-cutover.md) for the remaining

@@ -201,6 +201,7 @@ def test_loopback_auth_supports_push_revision_preview_and_reconnect(stage):
 
 
 def test_busy_preferred_port_uses_another_loopback_port(stage):
+    (stage[0] / 'discovery').mkdir()
     with socket.socket() as blocker:
         blocker.bind(('127.0.0.1', stage[2]))
         blocker.listen()
@@ -208,6 +209,10 @@ def test_busy_preferred_port_uses_another_loopback_port(stage):
             assert browser.host.startswith('127.0.0.1:') and not browser.host.endswith(f':{stage[2]}')
             browser.unlock(code)
             assert len(browser.get('status')['panels']) == 2
+            from os import getpid
+
+            address = read_json(stage[0] / 'discovery' / 'browser.json')
+            assert address == {'version': 1, 'pid': getpid(), 'port': int(browser.host.split(':')[1])}
 
 
 def test_canvas_library_copies_templates_and_detects_concurrent_saves(stage):

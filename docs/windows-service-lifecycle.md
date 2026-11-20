@@ -38,6 +38,11 @@ staged copy; `install` without `--stage` reuses retained data. Installation
 sets Manual startup. `start`, `stop` and `restart` wait for SCM status.
 `status` prints the SCM state and latest verification report.
 
+The `studio.cmd` launcher reads the active process ID and port from
+`discovery\browser.json` under the managed ProgramData directory. The service
+writes the record at startup. Local users can read the discovery directory.
+The access code and service state retain their separate protected paths.
+
 ```powershell
 & $python -I -B -m ax206_dashboard.service_manage install --stage .ai\tmp\windows-service-stage
 & $python -I -B -m ax206_dashboard.service_manage start

@@ -117,6 +117,14 @@ def _access(path, rights):
     _system_tool('icacls.exe', path, '/grant:r', f'{SID}:{rights}', '*S-1-3-4:(OI)(CI)(RC)')
 
 
+def _browser_discovery(data):
+    discovery = data / 'discovery'
+    discovery.mkdir(exist_ok=True)
+    _reject_links(data, discovery)
+    _access(discovery, '(OI)(CI)F')
+    _system_tool('icacls.exe', discovery, '/grant:r', '*S-1-5-32-545:(OI)(CI)RX')
+
+
 def _mark(path):
     write_json(path / MARKER, {'service': SERVICE_NAME, 'version': 1})
 
@@ -249,6 +257,7 @@ def _install(package, stage, binaries, data, programs, program_data):
             # The dedicated SID must be able to secure newly created private
             # state after shared-account implicit owner rights are suppressed.
             _access(data / name, '(OI)(CI)F')
+        _browser_discovery(data)
         _register_events()
         _sc('config', 'start=', 'demand')
     except Exception:
