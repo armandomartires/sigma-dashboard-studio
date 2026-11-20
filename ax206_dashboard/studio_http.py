@@ -23,6 +23,8 @@ ASSETS = {
     '/': ('studio_page.html', 'text/html; charset=utf-8'),
     '/studio.css': ('studio_page.css', 'text/css; charset=utf-8'),
     '/studio.js': ('studio_page.js', 'text/javascript; charset=utf-8'),
+    '/designer.js': ('studio_designer.js', 'text/javascript; charset=utf-8'),
+    '/authoring.js': ('studio_authoring.js', 'text/javascript; charset=utf-8'),
 }
 TOKEN = re.compile(r'[A-Za-z0-9_-]{43}\Z')
 COMMAND_ID = re.compile(r'[A-Za-z0-9_-]{16,80}\Z')

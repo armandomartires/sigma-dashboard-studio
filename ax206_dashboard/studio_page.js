@@ -91,12 +91,15 @@ function showStatus(next) {
     const node = document.createElement("li");
     const mode = { dashboard: "Dashboard assigned", mosaic: "Mosaic assigned" }[panel.assignment] || "Idle";
     node.append(text("strong", panel.name), text("span", `${panel.attached ? "Attached" : "Disconnected"} · ${mode}`));
+    node.append(text("span", panel.display_ref.device_key, "mono"));
+    if (panel.backlight !== undefined) node.append(text("span", `Brightness ${panel.backlight}% · ${panel.orientation}°`));
     if (panel.last_write) node.append(text("span", `Last write ${localTime(panel.last_write)}`));
     if (panel.write_error) node.append(text("span", panel.write_error, "warn"));
     return node;
   });
   byId("panels").replaceChildren(...(rows.length ? rows : [text("li", "No saved displays.")]));
   if (target.value !== previousTarget) updatePreview();
+  document.dispatchEvent(new CustomEvent("studio-status", { detail: status }));
   buttons();
 }
 
@@ -110,8 +113,9 @@ function showSources(readings, forceStale = false) {
     `${source.label} · ${source.source_ref.agent_id.slice(0, 8)}`]), "All sources");
   const rows = available.filter((source) => !choice.value || JSON.stringify(source.source_ref) === choice.value).map((source) => {
     const row = document.createElement("div");
-    const value = source.value ? [source.value, source.unit].filter(Boolean).join(" ") : "—";
-    const state = forceStale && source.value ? "stale" : source.state;
+    const hasValue = source.value !== null && source.value !== undefined && source.value !== "";
+    const value = hasValue ? [source.value, source.unit].filter((part) => part !== "").join(" ") : "—";
+    const state = forceStale && hasValue ? "stale" : source.state;
     const reading = text("dd", value);
     if (state !== "fresh") reading.append(text("small", state === "stale" ? "Stale" : "Unavailable"));
     row.append(text("dt", `${source.label} · ${source.source_ref.agent_id.slice(0, 8)}`), reading);
@@ -171,6 +175,7 @@ function lock(message = "") {
   previewRequest?.abort();
   workspace.hidden = true;
   access.hidden = false;
+  document.dispatchEvent(new Event("studio-locked"));
   connection("Locked", false);
   notice(byId("access-result"), message, Boolean(message));
 }
@@ -198,6 +203,7 @@ async function poll() {
     if (event) showStatus({ ...event.status, cursor: event.id });
     latestSources = samples;
     showSources(samples);
+    document.dispatchEvent(new CustomEvent("studio-sources", { detail: samples }));
     connection("Service online", true);
   } catch (error) {
     if (error.status === 401) return lock("The browser session expired. Unlock Studio again.");

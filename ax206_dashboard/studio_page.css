@@ -68,8 +68,64 @@ details { margin-top: 1rem; }
 summary { cursor: pointer; color: var(--accent); width: fit-content; }
 details .sources { margin-top: .7rem; }
 
+.studio-navigation { margin: 0 0 1rem; }
+.studio-navigation a { color: var(--accent); padding: .35rem .65rem; }
+.authoring { margin-top: 1rem; }
+.authoring-actions, .editor-tools { align-items: end; }
+.authoring-actions { margin: 0 0 1rem; }
+.editor-tools { margin: 0 0 .7rem; }
+.editor-main { display: grid; grid-template-columns: minmax(0, 1.6fr) minmax(15rem, 1fr); gap: 1rem; }
+.editor-artwork, .editor-inspector { min-width: 0; }
+.editor-viewport { overflow: auto; max-height: 34rem; }
+.editor-inspector { border-left: 1px solid var(--line); padding-left: 1rem; }
+.editor-inspector h3 { margin: 0 0 .65rem; }
+.editor-layers { display: flex; flex-wrap: wrap; gap: .45rem; }
+.editor-layers button { max-width: 100%; overflow-wrap: anywhere; }
+.editor-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 8rem), 1fr)); gap: .45rem; }
+.editor-field { display: flex; flex-direction: column; gap: .25rem; max-width: 100%; }
+.editor-field:has(input[type="checkbox"]), .toggle { flex-direction: row; align-items: center; gap: .55rem; }
+input[type="checkbox"] { width: 1rem; min-height: auto; accent-color: var(--accent); }
+.editor-field select { text-overflow: ellipsis; }
+.editor-fields fieldset, fieldset.editor-fields { border: 1px solid var(--line); margin: .65rem 0; min-width: 0; }
+button[aria-pressed="true"]:not(.widget-hit) { border-color: var(--accent); color: var(--accent); }
+.layout-board { position: relative; isolation: isolate; overflow: hidden; background: #07080a; border: 1px solid var(--line); }
+.layout-board img, .edit-overlays { width: 100%; height: 100%; position: absolute; inset: 0; }
+.layout-board img { image-rendering: pixelated; }
+.edit-overlays { touch-action: none; }
+.layout-board[data-grid="true"] .edit-overlays {
+  background-image: linear-gradient(to right, #7d9bab38 1px, transparent 1px), linear-gradient(to bottom, #7d9bab38 1px, transparent 1px);
+  background-size: var(--grid-size, 1.667% 2.5%);
+}
+.layout-board[data-guides="true"] .edit-overlays::before {
+  content: ""; position: absolute; inset: 0; pointer-events: none;
+  background: linear-gradient(#73e3c280, #73e3c280) center / 1px 100% no-repeat,
+              linear-gradient(#73e3c280, #73e3c280) center / 100% 1px no-repeat;
+}
+.widget-hit, .widget-resize {
+  position: absolute; min-height: 0; padding: 0; border: 1px solid transparent; border-radius: 0;
+  background: transparent; touch-action: none;
+}
+.widget-hit { cursor: move; }
+.widget-hit[aria-pressed="true"], .widget-hit:focus-visible { border-color: var(--accent); }
+.widget-resize { width: 1rem; height: 1rem; transform: translate(-75%, -75%); cursor: nwse-resize; background: var(--accent); border-color: #10151b; }
+.mosaic-frame { position: relative; width: fit-content; max-width: 100%; margin: 0; }
+.mosaic-frame img { display: block; max-width: 100%; max-height: 34rem; object-fit: contain; }
+.mosaic-cell { position: absolute; border: 1px solid var(--accent); color: white; padding: .2rem; font-size: .8rem; }
+.mosaic-cell::first-line { background: #10151bdd; }
+#mosaic-slots, #mosaic-pushed { margin-top: .65rem; }
+#mosaic-pushed { grid-template-columns: repeat(auto-fit, minmax(min(100%, 10rem), 1fr)); }
+#plugin-editor details { padding: .65rem .85rem; border: 1px solid var(--line); border-radius: .5rem; }
+#plugin-editor summary { margin-bottom: .55rem; }
+dialog { width: min(90rem, calc(100% - 2rem)); max-height: calc(100% - 2rem); padding: 1.1rem;
+  color: inherit; background: var(--surface); border: 1px solid var(--line); border-radius: .75rem; }
+dialog::backdrop { background: #070b11cc; }
+#compound-editor { margin-top: .75rem; }
+.authoring a, #plugin-editor a { color: var(--accent); }
+
 @media (max-width: 46rem) {
   .workbench { grid-template-columns: minmax(0, 1fr); }
+  .editor-main { grid-template-columns: minmax(0, 1fr); }
+  .editor-inspector { border-left: 0; padding-left: 0; }
 }
 @media (max-width: 30rem) {
   .fields { grid-template-columns: minmax(0, 1fr); }

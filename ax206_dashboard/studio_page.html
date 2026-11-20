@@ -6,6 +6,8 @@
   <title>AX206 Studio</title>
   <link rel="stylesheet" href="/studio.css">
   <script src="/studio.js" defer></script>
+  <script src="/designer.js" defer></script>
+  <script src="/authoring.js" defer></script>
 </head>
 <body>
   <header class="masthead">
@@ -31,6 +33,12 @@
       <p id="access-result" class="notice" role="status"></p>
     </section>
     <div id="workspace" hidden>
+      <nav class="actions studio-navigation" aria-label="Studio sections">
+        <a href="#output-title">Output</a>
+        <a href="#designer-title">Designer</a>
+        <a href="#mosaic-title">Mosaic</a>
+        <a href="#telemetry-title">Data sources</a>
+      </nav>
       <div class="workbench">
         <section class="card output" aria-labelledby="output-title">
           <div class="section-header"><h2 id="output-title" tabindex="-1">Dashboard output</h2></div>
@@ -56,6 +64,64 @@
           <ul id="panels" class="panels"></ul>
         </section>
       </div>
+      <section class="card authoring" aria-labelledby="designer-title">
+        <div class="section-header"><h2 id="designer-title">Designer</h2></div>
+        <div class="actions authoring-actions">
+          <div><label for="canvas-library">Library</label><select id="canvas-library"></select></div>
+          <button id="canvas-open" type="button">Open</button>
+          <button id="canvas-new" type="button">New canvas</button>
+          <button id="canvas-save" type="button" class="primary">Save canvas</button>
+          <button id="canvas-copy" type="button">Save as copy</button>
+        </div>
+        <div class="fields">
+          <div><label for="canvas-name">Canvas name</label><input id="canvas-name" maxlength="120" value="Untitled"></div>
+          <div><label for="designer-target">Target display</label><select id="designer-target"></select></div>
+        </div>
+        <div class="actions">
+          <button id="designer-device-view" type="button" aria-pressed="false">Device preview</button>
+          <button id="designer-push" type="button">Push draft</button>
+          <button id="designer-grid" type="button" aria-pressed="true">Grid</button>
+          <button id="designer-snap" type="button" aria-pressed="true">Snap</button>
+          <button id="designer-guides" type="button" aria-pressed="true">Center guides</button>
+          <label class="editor-field" for="designer-zoom">Zoom
+            <select id="designer-zoom"><option value="100">100%</option><option value="125">125%</option><option value="150">150%</option><option value="200">200%</option></select>
+          </label>
+        </div>
+        <p id="designer-message" class="notice" role="status"></p>
+        <div id="designer-editor"></div>
+      </section>
+      <dialog id="compound-dialog" aria-labelledby="compound-title">
+        <div class="section-header"><h2 id="compound-title">Compound contents</h2></div>
+        <div class="actions">
+          <button id="compound-apply" type="button" class="primary">Apply contents</button>
+          <button id="compound-cancel" type="button">Cancel</button>
+          <label class="editor-field" for="compound-zoom">Zoom
+            <select id="compound-zoom"><option value="0">Fit</option><option value="100">100%</option><option value="150">150%</option><option value="200">200%</option></select>
+          </label>
+        </div>
+        <div id="compound-editor"></div>
+      </dialog>
+      <section class="card authoring" aria-labelledby="mosaic-title">
+        <div class="section-header"><h2 id="mosaic-title">Mosaic</h2></div>
+        <div class="fields">
+          <div><label for="mosaic-library">Saved calibration</label><select id="mosaic-library"></select></div>
+          <div><label for="mosaic-name">Calibration name</label><input id="mosaic-name" maxlength="120"></div>
+          <div><label for="mosaic-layout">Grid</label><select id="mosaic-layout"></select></div>
+          <div><label for="mosaic-gap">Bezel gap in pixels</label><input id="mosaic-gap" type="number" min="0" max="160" value="24"></div>
+        </div>
+        <label class="toggle"><input id="mosaic-compensate" type="checkbox" checked> Bezel compensation</label>
+        <div id="mosaic-slots" class="fields"></div>
+        <div class="actions">
+          <button id="mosaic-open" type="button">Open calibration</button>
+          <button id="mosaic-save" type="button">Save calibration</button>
+          <button id="mosaic-preview" type="button">Preview draft</button>
+          <button id="mosaic-push" type="button" class="primary">Push Mosaic</button>
+        </div>
+        <p id="mosaic-message" class="notice" role="status"></p>
+        <figure id="mosaic-frame" class="mosaic-frame" hidden><img id="mosaic-image" alt="Preview of the draft Mosaic"><div id="mosaic-boxes"></div></figure>
+        <h3>Pushed slices</h3>
+        <ul id="mosaic-pushed" class="panels"></ul>
+      </section>
       <section class="card telemetry" aria-labelledby="telemetry-title">
         <div class="section-header">
           <h2 id="telemetry-title">Live sources</h2>
@@ -69,6 +135,11 @@
         <details id="source-details" hidden>
           <summary>More sources</summary>
           <dl id="more-sources" class="sources"></dl>
+        </details>
+        <details id="plugin-settings">
+          <summary>Plugin settings</summary>
+          <div id="plugin-editor"></div>
+          <p id="plugin-message" class="notice" role="status"></p>
         </details>
       </section>
     </div>

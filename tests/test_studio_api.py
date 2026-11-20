@@ -3,6 +3,7 @@
 from contextlib import contextmanager, nullcontext
 from concurrent.futures import ThreadPoolExecutor
 from http.client import HTTPConnection
+from io import BytesIO
 import json
 from pathlib import Path
 import shutil
@@ -13,12 +14,14 @@ from urllib.parse import urlencode, urlsplit
 from uuid import uuid4
 
 import pytest
+from PIL import Image
 
 from ax206_dashboard.compatibility import local_agent_id
 from ax206_dashboard.driver import DisplaySessions
 from ax206_dashboard.fake import FakeDisplay
 from ax206_dashboard.local_agent import LocalAgent
 from ax206_dashboard.panels import PanelSighting
+from ax206_dashboard.render import frame_image
 from ax206_dashboard.service_data import read_json, stage_import, write_json
 from ax206_dashboard.service_runtime import run_service
 from ax206_dashboard.studio_http import browser_access
@@ -296,3 +299,54 @@ def test_plugin_presets_and_qualified_saved_compounds_round_trip(stage):
         system = next(row for row in config['plugins'] if row['id'] == 'system-monitor')
         assert not system['enabled']
         assert any(item['display'] == 'CPU test name' for item in system['fields'])
+
+
+class RecordedDisplay(FakeDisplay):
+    def __init__(self, key):
+        super().__init__(key)
+        self.pixels = None
+
+    def show_frame(self, pixels):
+        self.pixels = pixels
+        return super().show_frame(pixels)
+
+
+def test_draft_preview_matches_driver_frame_and_mosaic_edit_requires_push(stage):
+    with service(stage, RecordedDisplay) as (browser, code, _attached, devices):
+        browser.unlock(code)
+        rows = browser.get('library/canvases')['canvases']
+        imported = next(row for row in rows if row['kind'] == 'canvas')
+        document = browser.get('library/canvas?' + urlencode({'id': imported['id']}))['document']
+        document['widgets'] = [
+            {'id': 'first', 'kind': 'READOUT', 'label': 'Static preview', 'value': '17', 'unit': 'V',
+             'x': 0, 'y': 0, 'w': 240, 'h': 120, 'style': {'version': 1, 'align': 'left'}},
+        ]
+        status = browser.get('status')
+        refs = [next(row['display_ref'] for row in status['panels'] if row['display_ref']['device_key'] == key) for key in KEYS]
+        preview = {'document': document, 'display_ref': refs[0]}
+        response, png = browser.call('/api/v1/preview-draft', 'POST', preview)
+        assert response == 200 and not devices
+
+        def output(action, payload):
+            state = browser.get('status')
+            return browser.call('/api/v1/' + action, 'POST', {**payload, 'epoch': state['epoch'],
+                                                            'revision': state['revision']},
+                                {'Idempotency-Key': str(uuid4())})
+
+        assert output('push-draft', preview)[0] == 200
+        pixels = eventually(lambda: devices.get(KEYS[0]) and devices[KEYS[0]].pixels)
+        assert Image.open(BytesIO(png)).tobytes() == frame_image(pixels).tobytes()
+        arrangement = {'layout_id': '2x1', 'slots': refs, 'compensate': True, 'bezel_gap': 24}
+        assert output('push-mosaic', {'document': document, 'arrangement': arrangement})[0] == 200
+        eventually(lambda: write_count(devices, KEYS[1]))
+        pushed = browser.get('status')['mosaic']
+        assert pushed['boxes'] == [[0, 0, 480, 320], [504, 0, 984, 320]]
+        new_arrangement = {**arrangement, 'layout_id': '1x2', 'bezel_gap': 16}
+        response, png = browser.call('/api/v1/preview-draft', 'POST', {'document': document, 'arrangement': new_arrangement})
+        assert response == 200 and Image.open(BytesIO(png)).size == (480, 656)
+        calibrations = browser.get('library/mosaics')
+        result, saved = browser.call('/api/v1/library/mosaics', 'POST', {
+            'revision': calibrations['revision'], 'name': 'Different draft', 'arrangement': new_arrangement, 'replace': False,
+        })
+        assert result == 200 and saved['arrangements'][-1]['boxes'][1] == [0, 336, 480, 656]
+        assert browser.get('status')['mosaic']['boxes'] == pushed['boxes']
