@@ -4,20 +4,21 @@ from collections import OrderedDict, deque
 from concurrent.futures import Future, TimeoutError
 from dataclasses import asdict
 from datetime import datetime, timezone
-from hashlib import sha256
 from io import BytesIO
-import json
 from queue import Empty, Full, Queue
 from threading import Lock
 import time
 from uuid import uuid4
 
-from ax206_dashboard.canvas_library import CanvasLibrary
+from ax206_dashboard.canvas_library import CanvasLibrary, canvas_document
 from ax206_dashboard.compatibility import SourceRef
 from ax206_dashboard.live import refresh_widgets
 from ax206_dashboard.present import dashboard_frame
-from ax206_dashboard.render import frame_image
+from ax206_dashboard.render import frame_image, render_dashboard
 from ax206_dashboard.sensors import source_value
+from ax206_dashboard.session import clean_widgets
+from ax206_dashboard.studio_library import StudioLibrary, design_id, revision
+from ax206_dashboard.studio_mosaic import StudioMosaic
 
 
 from ax206_dashboard.protocol_error import StudioError
@@ -28,13 +29,16 @@ def _now():
 
 
 class StudioAPI:
-    def __init__(self, assignments, agent, panels, library, sampler, fields):
+    def __init__(self, assignments, agent, panels, library, sampler, fields, *, plugins=None, state=None):
         self.assignments = assignments
         self.agent = agent
         self.panels = panels
         self.library = library
+        self.authoring_library = StudioLibrary(library)
         self.sampler = sampler
-        self.fields = fields
+        self.initial_fields = fields
+        self.plugins = plugins
+        self.mosaic = StudioMosaic(self, state)
         self.epoch = str(uuid4())
         self.attached = set()
         self.writes = {}
@@ -46,6 +50,10 @@ class StudioAPI:
         self.sample_time = None
         self.sample_monotonic = None
         self.publish()
+
+    @property
+    def fields(self):
+        return self.plugins.fields if self.plugins is not None else self.initial_fields
 
     def publish(self, *, attached=None, frames=(), mosaic=None):
         """Called by the service loop. Readers only see complete snapshots."""
@@ -68,8 +76,10 @@ class StudioAPI:
             mode = 'dashboard' if target else 'mosaic' if name in mosaic_names else None
             rows.append({'display_ref': asdict(self.agent.display_ref(panel['key'])), 'name': name,
                          'attached': panel['key'] in self.attached, 'assignment': mode,
+                         'backlight': panel['backlight'], 'orientation': panel['orientation'],
                          **self.writes.get(name, {'last_write': None, 'write_error': None})})
-        snapshot = {'epoch': self.epoch, 'revision': state['revision'], 'agent': self.agent.status(), 'panels': rows}
+        snapshot = {'epoch': self.epoch, 'revision': state['revision'], 'agent': self.agent.status(), 'panels': rows,
+                    'mosaic': self.mosaic.output(mosaic_state)}
         snapshot['agents'] = [self.agent.status(), *getattr(self.sampler, 'remote_agents', lambda: [])()]
         with self.lock:
             if self.sampler.sequence != self.sample_sequence:
@@ -108,9 +118,12 @@ class StudioAPI:
                      'unavailable' if reading is None or reading.value in ('', '—') else 'fresh')
             rows.append({'source_ref': asdict(SourceRef(self.agent.agent_id, item.plugin_id, item.field.source)),
                          'label': item.display, 'unit': item.field.unit, 'state': state,
+                         'field_id': item.field.id, 'kind': item.field.kind, 'picker': item.picker,
+                         'accent': item.field.accent,
                          'value': source_value(reading, item) if state != 'unavailable' and reading else None})
         rows.extend(getattr(self.sampler, 'remote_sources', lambda: [])())
-        return {'observed_at': observed, 'sources': rows}
+        return {'observed_at': observed, 'sources': rows,
+                'catalog': list(self.plugins.catalog) if self.plugins is not None else []}
 
     def designs(self):
         library = CanvasLibrary(self.library)
@@ -119,9 +132,7 @@ class StudioAPI:
                 document = library.read(entry)
             except (OSError, ValueError):
                 continue
-            data = json.dumps(document, sort_keys=True, ensure_ascii=True).encode()
-            digest = sha256(entry.path.name.encode() + b'\0' + data).hexdigest()
-            yield digest, document
+            yield design_id(entry, document), document
 
     def design(self, design_id):
         for key, document in self.designs():
@@ -144,29 +155,68 @@ class StudioAPI:
                           (driver is None or self.agent.display_ref(panel['key']).driver == driver))), None)
         if panel is None:
             raise StudioError(404, 'display_not_found', 'Select a saved display to preview.')
-        widgets = self.design(design_id)['widgets']
+        return self.render(self.design(design_id)['widgets'], panel=panel)
+
+    def render(self, widgets, panel=None, size=(480, 320)):
         refresh_widgets(widgets, self.fields, self.sampler)
-        pixels = dashboard_frame(widgets, backlight=panel['backlight'], orientation=panel['orientation'])
+        if panel is None:
+            pixels = render_dashboard(widgets, *size)
+        else:
+            pixels = dashboard_frame(widgets, backlight=panel['backlight'], orientation=panel['orientation'])
         output = BytesIO()
-        frame_image(pixels).save(output, format='PNG')
+        frame_image(pixels, *size).save(output, format='PNG')
         return output.getvalue()
 
+    @staticmethod
+    def canvas(value):
+        try:
+            return canvas_document(value)
+        except ValueError as exc:
+            raise StudioError(400, 'invalid_canvas', str(exc)) from exc
+
+    def preview_draft(self, data):
+        keys = set(data)
+        if keys == {'compound'}:
+            try:
+                root, = clean_widgets([data['compound']])
+                if root['kind'] != 'COMPOUND':
+                    raise ValueError('Choose a compound to preview.')
+            except ValueError as exc:
+                raise StudioError(400, 'invalid_widget', str(exc)) from exc
+            root.update(x=0, y=0, w=480, h=320,
+                        style={'version': 1, 'elements': {'label': {'visible': False}}})
+            width, height = root['compound']['size']
+            scale = min(720 / max(width, height), 1)
+            return self.render([root], size=(max(1, round(width * scale)), max(1, round(height * scale))))
+        if keys not in ({'document'}, {'document', 'display_ref'}, {'document', 'arrangement'}):
+            raise StudioError(400, 'invalid_preview', 'Provide a draft canvas and optional display or arrangement.')
+        document = self.canvas(data['document'])
+        if 'arrangement' in data:
+            return self.render(document['widgets'], size=self.mosaic.arrangement(data['arrangement']).size)
+        return self.render(document['widgets'], panel=self.panel(data['display_ref']) if 'display_ref' in data else None)
+
     def submit(self, action, key, data):
-        expected = {'epoch', 'revision'} | ({'display_ref', 'design_id'} if action == 'push' else set())
+        fields = {'push': {'display_ref', 'design_id'}, 'push-draft': {'display_ref', 'document'},
+                  'push-mosaic': {'arrangement', 'document'}, 'retry-slice': {'display_ref'}, 'stop': set()}
+        expected = {'epoch', 'revision'} | fields[action]
         if (set(data) != expected or not isinstance(data['epoch'], str) or
                 type(data['revision']) is not int or data['revision'] < 0 or
                 action == 'push' and not isinstance(data['design_id'], str)):
             raise StudioError(400, 'invalid_request', 'Provide the current revision and the required command fields.')
-        fingerprint = (action, json.dumps(data, sort_keys=True))
+        fingerprint = (action, revision(data))
         with self.lock:
             cached = self.accepted.get(key)
         if cached is not None:
             return self.replay(cached, fingerprint)
-        panel = self.panel(data['display_ref']) if action == 'push' else None
-        widgets = self.design(data['design_id'])['widgets'] if action == 'push' else None
+        document = self.design(data['design_id']) if action == 'push' else (
+            self.canvas(data['document']) if 'document' in data else None)
+        arrangement = self.mosaic.arrangement(data['arrangement']) if action == 'push-mosaic' else None
+        if arrangement is not None and not arrangement.displays:
+            raise StudioError(400, 'invalid_mosaic', 'Assign at least one display before pushing.')
+        panel = self.panel(data['display_ref']) if 'display_ref' in data else None
         future = Future()
         try:
-            self.commands.put_nowait((future, key, fingerprint, data, panel, widgets))
+            self.commands.put_nowait((future, key, fingerprint, data, panel, document, arrangement))
         except Full as exc:
             raise StudioError(503, 'busy', 'The engine is busy. Retry this command.') from exc
         try:
@@ -186,7 +236,7 @@ class StudioAPI:
         """Apply commands on the assignment owner's thread before scheduling frames."""
         for _ in range(4):
             try:
-                future, key, fingerprint, data, panel, widgets = self.commands.get_nowait()
+                future, key, fingerprint, data, panel, document, arrangement = self.commands.get_nowait()
             except Empty:
                 return
             if not future.set_running_or_notify_cancel():
@@ -198,8 +248,19 @@ class StudioAPI:
                 else:
                     if data['epoch'] != self.epoch or data['revision'] != self.assignments.state['revision']:
                         raise StudioError(409, 'stale_revision', 'Output changed. Refresh the status before retrying.')
-                    if panel is not None:
-                        self.assignments.start(panel, widgets)
+                    action = fingerprint[0]
+                    if action == 'push-mosaic':
+                        panels = {name: self.panels[name] for name in arrangement.displays}
+                        self.assignments.start_mosaic(arrangement.record(document['name']), document['widgets'], panels)
+                        for name in panels:
+                            self.writes.pop(name, None)
+                    elif action == 'retry-slice':
+                        try:
+                            self.assignments.retry_mosaic(panel['name'], panel)
+                        except ValueError as exc:
+                            raise StudioError(409, 'slice_not_retryable', str(exc)) from exc
+                    elif panel is not None:
+                        self.assignments.start(panel, document['widgets'])
                         self.writes.pop(panel['name'], None)
                     else:
                         self.assignments.stop()

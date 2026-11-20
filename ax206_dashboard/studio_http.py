@@ -14,6 +14,7 @@ from urllib.parse import parse_qs, urlsplit
 
 from ax206_dashboard.service_data import read_json, write_json
 from ax206_dashboard.studio_api import StudioError
+from ax206_dashboard.weather import WeatherClient
 
 
 log = logging.getLogger('ax206_dashboard.service.browser')
@@ -25,6 +26,7 @@ ASSETS = {
 }
 TOKEN = re.compile(r'[A-Za-z0-9_-]{43}\Z')
 COMMAND_ID = re.compile(r'[A-Za-z0-9_-]{16,80}\Z')
+CANVAS_BODY_LIMIT = 8 * 1024 * 1024
 
 
 def browser_access(state, *, create=False):
@@ -54,6 +56,7 @@ class StudioServer(ThreadingHTTPServer):
         self.session_lock = Lock()
         self.slots = BoundedSemaphore(16)
         self.previews = BoundedSemaphore(2)
+        self.weather_searches = BoundedSemaphore(1)
         self.assets = {url: (Path(__file__).with_name(file).read_bytes(), mime)
                        for url, (file, mime) in ASSETS.items()}
         super().__init__(('127.0.0.1', port), StudioHandler)
@@ -133,11 +136,11 @@ class StudioHandler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(data)
 
-    def body(self):
+    def body(self, limit=8192):
         length = self.headers.get_all('Content-Length', [])
-        if len(length) != 1 or not re.fullmatch(r'[0-9]{1,5}', length[0]) or self.headers.get('Transfer-Encoding'):
+        if len(length) != 1 or not re.fullmatch(r'[0-9]{1,10}', length[0]) or self.headers.get('Transfer-Encoding'):
             raise StudioError(400, 'invalid_body', 'Specify a valid JSON body length.')
-        if int(length[0]) > 8192:
+        if int(length[0]) > limit:
             raise StudioError(413, 'body_too_large', 'This request exceeds the body limit.')
         if self.headers.get_content_type() != 'application/json':
             raise StudioError(415, 'json_required', 'Send an application/json request.')
@@ -197,11 +200,33 @@ class StudioHandler(BaseHTTPRequestHandler):
             if self.command == 'POST' and resource == 'agent-revoke':
                 return self.send(200, server.pairing.revoke(self.body().get('agent_id')))
             raise StudioError(404, 'not_found', 'This pairing resource does not exist.')
-        if self.command == 'POST' and resource in ('push', 'stop'):
+        if self.command == 'POST' and resource in ('push', 'stop', 'push-draft', 'push-mosaic', 'retry-slice'):
             key = self.headers.get('Idempotency-Key', '')
             if not COMMAND_ID.fullmatch(key):
                 raise StudioError(400, 'invalid_command_key', 'Provide a unique Idempotency-Key for each action.')
-            return self.send(200, api.submit(resource, key, self.body()))
+            limit = CANVAS_BODY_LIMIT if resource in ('push-draft', 'push-mosaic') else 8192
+            return self.send(200, api.submit(resource, key, self.body(limit)))
+        if self.command == 'POST' and resource == 'preview-draft':
+            if not server.previews.acquire(blocking=False):
+                raise StudioError(503, 'preview_busy', 'Preview rendering is busy. Try again.')
+            try:
+                pixels = api.preview_draft(self.body(CANVAS_BODY_LIMIT))
+            finally:
+                server.previews.release()
+            return self.send(200, pixels, 'image/png')
+        if self.command == 'POST' and resource == 'library/mosaics':
+            return self.send(200, api.mosaic.save(self.body()))
+        if self.command == 'POST' and resource == 'library/canvases':
+            request = self.body(CANVAS_BODY_LIMIT)
+            saved = api.authoring_library.save(request)
+            return self.send(201 if 'id' not in request else 200, saved)
+        if self.command == 'POST' and resource == 'library/widgets':
+            request = self.body(CANVAS_BODY_LIMIT)
+            return self.send(200 if 'id' in request else 201, api.authoring_library.save_widget(request))
+        if self.command == 'POST' and resource == 'library/defaults':
+            return self.send(200, api.authoring_library.save_defaults(self.body()))
+        if self.command == 'POST' and resource == 'library/plugins':
+            return self.send(200, api.plugins.update(self.body()))
         if self.command == 'GET':
             query = parse_qs(path.query, max_num_fields=8)
             if resource in ('status', 'inventory'):
@@ -210,6 +235,32 @@ class StudioHandler(BaseHTTPRequestHandler):
                 return self.send(200, api.sources())
             if resource == 'designs':
                 return self.send(200, {'designs': [{'id': key, 'name': design['name']} for key, design in api.designs()]})
+            if resource == 'library/canvases':
+                return self.send(200, {'canvases': api.authoring_library.list()})
+            if resource == 'library/canvas':
+                return self.send(200, api.authoring_library.read(query.get('id', [''])[0]))
+            if resource == 'library/widgets':
+                return self.send(200, {'widgets': [row for _, row in api.authoring_library.widgets()]})
+            if resource == 'library/defaults':
+                return self.send(200, api.authoring_library.defaults())
+            if resource == 'library/plugins':
+                return self.send(200, api.plugins.snapshot())
+            if resource == 'library/mosaics':
+                return self.send(200, api.mosaic.snapshot())
+            if resource == 'weather/places':
+                city = query.get('query', [''])[0]
+                country = query.get('country_code', [''])[0].upper()
+                if not 2 <= len(city.strip()) <= 100 or country and not re.fullmatch(r'[A-Z]{2}', country):
+                    raise StudioError(400, 'invalid_place_search', 'Enter a city and an optional two-letter country code.')
+                if not server.weather_searches.acquire(blocking=False):
+                    raise StudioError(503, 'weather_search_busy', 'A city search is in progress. Try again.')
+                try:
+                    places = WeatherClient().search(city, country)
+                except (OSError, ValueError) as exc:
+                    raise StudioError(502, 'weather_search_failed', 'The city search did not return a result. Try again.') from exc
+                finally:
+                    server.weather_searches.release()
+                return self.send(200, {'places': places})
             if resource == 'events':
                 after = query.get('after', ['0'])[0]
                 if not re.fullmatch(r'[0-9]{1,16}', after):

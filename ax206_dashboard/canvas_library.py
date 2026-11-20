@@ -8,6 +8,7 @@ import uuid
 import tempfile
 
 from ax206_dashboard.session import clean_widgets
+from ax206_dashboard.state_json import write_json
 
 TEMPLATES = Path(__file__).with_name('templates')
 
@@ -127,7 +128,5 @@ class CanvasLibrary:
             slug = re.sub(r'[^a-z0-9]+', '-', document['name'].lower()).strip('-')[:48] or 'canvas'
             path = self.saved / f'{slug}-{uuid.uuid4().hex[:12]}.canvas.json'
         self.saved.mkdir(parents=True, exist_ok=True)
-        temporary = path.with_suffix('.json.tmp')
-        temporary.write_text(json.dumps(document, indent=2, allow_nan=False) + '\n', encoding='utf-8')
-        temporary.replace(path)
+        write_json(path, document)
         return CanvasEntry(path, document['name'])

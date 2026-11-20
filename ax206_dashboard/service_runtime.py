@@ -17,6 +17,7 @@ from ax206_dashboard.present import present_frame
 from ax206_dashboard.sensors import SensorFeed
 from ax206_dashboard.service_data import ServicePaths, load_service_data, read_json, write_json
 from ax206_dashboard.session import SessionStore
+from ax206_dashboard.studio_sources import StudioSources, active_fields
 from ax206_dashboard.weather import WeatherFeed
 from ax206_dashboard.windows_output import windows_output
 
@@ -92,8 +93,7 @@ def run_service(config, stopped, ready, *, identity, agent_factory=LocalAgent.fo
             pairing_report = {'state': 'listening', 'port': paired_server.server_port}
             agent = AgentRouter(agent, paired_server.authority)
             panels.update({panel['name']: panel for panel in paired_server.authority.outputs.panels().values()})
-        fields = tuple(item for plugin_id in ('system-monitor', 'weather')
-                       for view in (plugins.view(plugin_id),) if view.enabled for item in view.fields)
+        fields = active_fields(plugins)
         weather = WeatherFeed()
         try:
             sampler = SensorFeed(weather=weather, sampler=agent, initial_fields=fields)
@@ -127,7 +127,8 @@ def run_service(config, stopped, ready, *, identity, agent_factory=LocalAgent.fo
             from ax206_dashboard.studio_http import StudioServer, browser_access
 
             try:
-                api = StudioAPI(assignments, agent, panels, paths.library, sampler, fields)
+                api = StudioAPI(assignments, agent, panels, paths.library, sampler, fields,
+                                plugins=StudioSources(plugins, sampler), state=paths.state)
                 code = browser_access(paths.state, create=True)
                 try:
                     server = StudioServer(api, code, paths.browser_port,
@@ -170,7 +171,8 @@ def run_service(config, stopped, ready, *, identity, agent_factory=LocalAgent.fo
                         attached = set()
                 if api is not None:
                     api.drain()
-                frames, mosaic = assignments.tick(fields)
+                    api.plugins.discover()
+                frames, mosaic = assignments.tick(api.fields if api is not None else fields)
                 if api is not None:
                     api.publish(attached=attached, frames=frames, mosaic=mosaic)
                 for name, error, *_ in frames:

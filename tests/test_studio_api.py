@@ -1,6 +1,7 @@
 """Loopback contract tests using the service runtime and two fake AX206 panels."""
 
 from contextlib import contextmanager, nullcontext
+from concurrent.futures import ThreadPoolExecutor
 from http.client import HTTPConnection
 import json
 from pathlib import Path
@@ -96,7 +97,7 @@ def stage(tmp_path):
 
 
 @contextmanager
-def service(stage):
+def service(stage, display_factory=FakeDisplay):
     output, config, _port = stage
     ready, stopped = Event(), Event()
     attached = set(KEYS)
@@ -105,7 +106,7 @@ def service(stage):
 
     def factory(state):
         def device(key):
-            panel = FakeDisplay(key)
+            panel = display_factory(key)
             devices[key] = panel
             return panel
 
@@ -204,3 +205,94 @@ def test_busy_preferred_port_uses_another_loopback_port(stage):
             assert browser.host.startswith('127.0.0.1:') and not browser.host.endswith(f':{stage[2]}')
             browser.unlock(code)
             assert len(browser.get('status')['panels']) == 2
+
+
+def test_canvas_library_copies_templates_and_detects_concurrent_saves(stage):
+    collection = '/api/v1/library/canvases'
+    with service(stage) as (browser, code, _attached, devices):
+        assert browser.call(collection)[0] == 401
+        browser.unlock(code)
+        peer = Browser(browser.origin)
+        peer.unlock(code)
+        rows = browser.get('library/canvases')['canvases']
+        imported = next(row for row in rows if row['kind'] == 'canvas')
+        template = next(row for row in rows if row['kind'] == 'template')
+        imported_url = 'library/canvas?' + urlencode({'id': imported['id']})
+        template_url = 'library/canvas?' + urlencode({'id': template['id']})
+        original = browser.get(template_url)
+        assert imported['design_id'] == browser.get('designs')['designs'][0]['id']
+
+        document = browser.get(imported_url)['document']
+        assert browser.call(collection, 'POST', {'document': document}, {'Origin': 'https://other.invalid'})[0] == 403
+        assert browser.call(collection, 'POST', {'document': {**document, 'widgets': None}})[0] == 400
+
+        def update(client, name):
+            return client.call(collection, 'POST', {
+                'id': imported['id'], 'revision': imported['revision'],
+                'document': {**document, 'name': name},
+            })
+
+        with ThreadPoolExecutor(max_workers=2) as workers:
+            a = workers.submit(update, browser, 'First edit')
+            b = workers.submit(update, peer, 'Second edit')
+            responses = dict([a.result(), b.result()])
+        assert set(responses) == {200, 409}, responses
+        assert responses[409]['error']['code'] == 'canvas_conflict'
+        saved = responses[200]
+        assert saved['id'] == imported['id'] and saved['revision'] != imported['revision']
+        assert peer.get(imported_url) == saved
+        assert saved['document']['widgets'] == document['widgets']
+        assert saved['design_id'] != imported['design_id']
+        assert browser.get('designs')['designs'][0]['id'] == saved['design_id']
+
+        copy = {**original['document'], 'name': 'Template copy'}
+        assert browser.call(collection, 'POST', {'id': template['id'], 'revision': template['revision'],
+                                                  'document': copy})[0] == 409
+        status, created = browser.call(collection, 'POST', {'document': copy})
+        assert status == 201 and created['kind'] == 'canvas' and created['id'] != template['id']
+        assert browser.get(template_url) == original
+        assert not devices
+
+    with service(stage) as (browser, code, _attached, _devices):
+        browser.unlock(code)
+        assert browser.get(imported_url) == saved
+        assert browser.get('library/canvas?' + urlencode({'id': created['id']})) == created
+
+
+def test_plugin_presets_and_qualified_saved_compounds_round_trip(stage):
+    with service(stage) as (browser, code, _attached, _devices):
+        browser.unlock(code)
+        source = next(row for row in browser.get('sources')['sources'] if row['field_id'] == 'cpu-load')
+        leaf = {'id': 'child', 'kind': 'READOUT', 'label': 'CPU', 'x': 0, 'y': 0, 'w': 40, 'h': 18,
+                'source_ref': source['source_ref'], 'style': {'version': 1, 'align': 'left'}}
+        widget = {'id': 'compound', 'kind': 'COMPOUND', 'label': 'Host', 'x': 10, 'y': 10, 'w': 40, 'h': 18,
+                  'compound': {'version': 1, 'size': [40, 18], 'children': [leaf]}}
+        result, saved = browser.call('/api/v1/library/widgets', 'POST', {'name': 'Host', 'widget': widget})
+        assert result == 201
+        assert saved['widget']['compound']['children'][0]['source_ref'] == source['source_ref']
+        assert saved['widget']['x'] == 0
+        assert browser.call('/api/v1/library/widgets', 'POST', {'name': 'host', 'widget': widget})[0] == 409
+        defaults = browser.get('library/defaults')
+        body = {'revision': defaults['revision'], 'kind': 'READOUT', 'preset': {'w': 40, 'h': 18, 'style': leaf['style']}}
+        assert browser.call('/api/v1/library/defaults', 'POST', body)[0] == 200
+        assert browser.call('/api/v1/library/defaults', 'POST', body)[0] == 409
+        config = browser.get('library/plugins')
+        body = {'revision': config['revision'], 'action': 'field',
+                'changes': {'id': 'system-monitor', 'field_id': source['field_id'], 'display': 'CPU test name'}}
+        result, config = browser.call('/api/v1/library/plugins', 'POST', body)
+        assert result == 200
+        assert any(row['label'] == 'CPU test name' for row in browser.get('sources')['sources'])
+        disabled = {'revision': config['revision'], 'action': 'enabled',
+                    'changes': {'id': 'system-monitor', 'enabled': False}}
+        assert browser.call('/api/v1/library/plugins', 'POST', disabled)[0] == 200
+        assert not any(row['source_ref']['plugin_id'] == 'system-monitor' for row in browser.get('sources')['sources'])
+        assert browser.call('/api/v1/library/plugins', 'POST', body)[0] == 409
+
+    with service(stage) as (browser, code, _attached, _devices):
+        browser.unlock(code)
+        assert browser.get('library/widgets')['widgets'] == [saved]
+        assert browser.get('library/defaults')['kinds']['READOUT']['style'] == leaf['style']
+        config = browser.get('library/plugins')
+        system = next(row for row in config['plugins'] if row['id'] == 'system-monitor')
+        assert not system['enabled']
+        assert any(item['display'] == 'CPU test name' for item in system['fields'])
