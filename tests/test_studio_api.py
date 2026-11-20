@@ -350,3 +350,42 @@ def test_draft_preview_matches_driver_frame_and_mosaic_edit_requires_push(stage)
         })
         assert result == 200 and saved['arrangements'][-1]['boxes'][1] == [0, 336, 480, 656]
         assert browser.get('status')['mosaic']['boxes'] == pushed['boxes']
+
+
+def test_browser_retries_only_the_failed_mosaic_slice(stage):
+    fail = Event()
+    fail.set()
+
+    class InterruptedDisplay(FakeDisplay):
+        def show_frame(self, pixels):
+            if self.label == KEYS[0] and fail.is_set():
+                raise OSError('disconnected')
+            return super().show_frame(pixels)
+
+    with service(stage, InterruptedDisplay) as (browser, code, attached, devices):
+        browser.unlock(code)
+        attached.remove(KEYS[0])  # Discovery must not automatically retry this slice.
+        state = browser.get('status')
+        refs = [next(row['display_ref'] for row in state['panels'] if row['display_ref']['device_key'] == key) for key in KEYS]
+        document = {'format': 'ax206-canvas', 'version': 1, 'size': [480, 320], 'name': 'Retry', 'widgets': []}
+
+        def output(action, payload):
+            current = browser.get('status')
+            return browser.call('/api/v1/' + action, 'POST', {**payload, 'epoch': current['epoch'],
+                                                            'revision': current['revision']},
+                                {'Idempotency-Key': str(uuid4())})
+
+        arrangement = {'layout_id': '2x1', 'slots': refs, 'compensate': True, 'bezel_gap': 24}
+        assert output('push-mosaic', {'document': document, 'arrangement': arrangement})[0] == 200
+
+        def slices():
+            return [row['status'] for row in browser.get('status')['mosaic']['slots']]
+
+        eventually(lambda: slices() == ['failed', 'delivered'])
+        assert output('retry-slice', {'display_ref': refs[1]})[0] == 409
+        healthy = write_count(devices, KEYS[1])
+        fail.clear()
+        assert output('retry-slice', {'display_ref': refs[0]})[0] == 200
+        eventually(lambda: slices() == ['delivered', 'delivered'])
+        eventually(lambda: write_count(devices, KEYS[1]) > healthy)
+        assert write_count(devices, KEYS[0]) > 0
