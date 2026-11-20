@@ -16,6 +16,7 @@ import shutil
 import time
 import threading
 import math
+import sys
 from dataclasses import dataclass
 
 from ax206_dashboard.plugins import Field, system_monitor
@@ -219,6 +220,16 @@ class HostProbe:
         memory = _memory_bytes()
         for key, value in zip(('ram-total', 'ram-used'), memory or (None, None)):
             rows[key] = _missing('PHYSICAL MEMORY', '/mem/' + key, 'OS COUNTERS') if value is None else _number(value / 1024**3, 0 if key == 'ram-total' else 2, 'PHYSICAL MEMORY', '/mem/' + key, 'OS COUNTERS')
+        if sys.platform == 'darwin':
+            from ax206_dashboard.macos_metrics import logical_count
+            threads = logical_count()
+            rows['cpu-threads'] = (_number(threads, 0, cpu_name, '/cpu/threads', 'MACOS SYSCTL')
+                                   if threads is not None else _missing(cpu_name, '/cpu/threads', 'MACOS SYSCTL'))
+            for key in ('cpu-load', 'ram', 'ram-total', 'ram-used', 'cpu-threads'):
+                rows[key]['provider'] = 'MACOS MACH/SYSCTL'
+            # Do not relabel a Windows C: binding as the Mac root volume.
+            for key in ('disk', 'net', 'net-up'):
+                rows[key] = _missing(rows[key]['hardware'], rows[key]['path'], 'UNAVAILABLE ON MACOS')
         return rows
 
     def _interface_net(self, rows):
@@ -389,6 +400,8 @@ def _agent_text(percent: float | None) -> str:
 
 def _provider_line(readings: dict[str, Reading]) -> str:
     live = {reading.provider for reading in readings.values() if reading.status == "READING"}
+    if sys.platform == 'darwin':
+        return 'macOS native CPU, memory, uptime and root-volume counters. GPU, temperature and fan sensors are unavailable.'
     if "LIBREHARDWAREMONITOR" in live:
         return "LibreHardwareMonitor is reading hardware sensors. The host agent is not running."
     if "LM-SENSORS" in live:
@@ -414,6 +427,9 @@ def _cpu_name() -> str:
 
 
 def _cpu_counter() -> tuple[int, int] | None:
+    if sys.platform == 'darwin':
+        from ax206_dashboard.macos_metrics import cpu_counter
+        return cpu_counter()
     if os.name == "nt":
         return _windows_cpu()
     return _posix_cpu()
@@ -453,6 +469,10 @@ def _posix_cpu() -> tuple[int, int] | None:
 
 
 def _memory_percent() -> float | None:
+    if sys.platform == 'darwin':
+        from ax206_dashboard.macos_metrics import memory_bytes
+        memory = memory_bytes()
+        return memory[1] / memory[0] * 100 if memory else None
     if os.name == "nt":
         import ctypes
 
@@ -492,6 +512,8 @@ def _memory_percent() -> float | None:
 
 
 def _net_octets() -> tuple[int, int] | None:
+    if sys.platform == 'darwin':
+        return None
     if os.name == "nt":
         return _windows_net()
     return _posix_net()
@@ -614,6 +636,9 @@ def _process_used() -> int | None:
 
 def _hardware_sensors(reader=None) -> dict[str, dict]:
     found: dict[str, dict] = {}
+    if sys.platform == 'darwin':
+        from ax206_dashboard.macos_metrics import inventory
+        return inventory()
     if os.name == "nt":
         from ax206_dashboard.hardware import poll_hardware
         found.update(poll_hardware(reader))
@@ -812,6 +837,9 @@ class SensorFeed:
 
 def _memory_bytes() -> tuple[int, int] | None:
     """Physical total and used bytes; available includes reclaimable memory."""
+    if sys.platform == 'darwin':
+        from ax206_dashboard.macos_metrics import memory_bytes
+        return memory_bytes()
     if os.name == 'nt':
         import ctypes
         class Status(ctypes.Structure):
