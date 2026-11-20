@@ -63,6 +63,8 @@ The installed S005 engine passed both AX206 outputs under LocalService at startu
 
 Linux packaging supports engine-only, paired-agent and combined roles under a dedicated non-login systemd account. Runtime and private data/configuration are separate; AX206-only udev permissions and a shared flock protect local output. Native CPU topology and readable hwmon temperature/fan inventory extend the bounded Linux telemetry feed. The raster renderer does not require Tk. AlmaLinux 10 WSL2 passed lifecycle, permissions, retained-data uninstall and zero-local-panel engine output to both physical Windows AX206s, including engine restart and Stop. The original Windows service was restored. Independent Linux cold boot and direct Linux USB remain unqualified. See docs/linux-service.md.
 
+The macOS source package candidate supports the same roles through a system LaunchDaemon and dedicated non-login account. Root-owned versioned runtimes/configuration and supervisor-log paths are separate from private service data. Updates retain old releases/data and attempt rollback on failure; uninstall retains data and account. Stable host/output locks fence concurrent owners. Mach/sysctl and root-volume metric readers retain unavailable states for unsupported sensors. Portable checks pass, but no Mac was available: native launchd/account/ACL behavior, boot, pairing, update/rollback, live metrics and AX206 access are unqualified. Mac-only evidence tooling refuses other OSes and requires a changed kernel boot-session UUID before recording a new boot. See docs/macos-service.md.
+
 ## Environment
 
 The only tier is this workstation. Secrets live in a local `.env` (`secrets.conf`).

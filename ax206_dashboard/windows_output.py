@@ -12,6 +12,10 @@ def windows_output():
             from ax206_dashboard.linux_output import linux_output
             with linux_output():
                 yield
+        elif sys.platform == 'darwin':
+            from ax206_dashboard.macos_output import macos_output
+            with macos_output():
+                yield
         else:
             yield
         return

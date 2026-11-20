@@ -1,14 +1,13 @@
 """Foreground Linux service entry point; systemd owns supervision and privileges."""
 
 import argparse
-from contextlib import nullcontext
 import os
 from pathlib import Path
 import signal
 import socket
 from threading import Event
 
-from ax206_dashboard.service_data import ServicePaths, read_json
+from ax206_dashboard.service_host import run_host, telemetry_agent
 
 
 def notify(message):
@@ -21,34 +20,8 @@ def notify(message):
             channel.sendall(message.encode())
 
 
-def telemetry_agent(state):
-    from ax206_dashboard.compatibility import local_agent_id
-    from ax206_dashboard.local_agent import LocalAgent
-    from ax206_dashboard.sensors import LiveSystemSampler
-    return LocalAgent(local_agent_id(state), sampler=LiveSystemSampler())
-
-
 def run(config, stopped):
-    from ax206_dashboard.agent_manage import connect
-    from ax206_dashboard.service_runtime import run_service
-
-    paths = ServicePaths.load(config)
-    raw = read_json(config)
-    role = raw.get('role')
-    if role not in ('engine', 'agent', 'combined'):
-        raise ValueError('Linux role must be engine, agent or combined.')
-    if role == 'agent':
-        if type(raw.get('agent_output', False)) is not bool:
-            raise ValueError('agent_output must be a boolean.')
-        # An unpaired agent fails visibly rather than advertising false readiness.
-        if not (paths.state / 'pairing/credential.json').is_file():
-            raise ValueError('Pair this installation before starting the agent role.')
-        notify('READY=1\nSTATUS=Connecting paired agent')
-        connect(paths.state, telemetry=True, output=raw.get('agent_output', False), stopped=stopped)
-    else:
-        options = {} if role == 'combined' else {'agent_factory': telemetry_agent, 'ownership': nullcontext}
-        run_service(config, stopped, lambda: notify('READY=1\nSTATUS=Engine ready'),
-                    identity=f'uid={os.getuid()}', enable_browser=True, **options)
+    run_host(config, stopped, lambda: notify('READY=1\nSTATUS=Service initialized'), identity=f'uid={os.getuid()}')
 
 
 def main(argv=None):

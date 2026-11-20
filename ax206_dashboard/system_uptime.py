@@ -5,11 +5,17 @@ import math
 import os
 from pathlib import Path
 import time
+import sys
 
 
 def uptime_seconds():
     try:
-        if os.name == 'nt':
+        if sys.platform == 'darwin':
+            from ax206_dashboard.macos_metrics import uptime_seconds as macos_uptime
+            seconds = macos_uptime()
+            if seconds is None:
+                return None
+        elif os.name == 'nt':
             counter = ctypes.WinDLL('kernel32', use_last_error=True).GetTickCount64
             counter.argtypes = []
             counter.restype = ctypes.c_ulonglong
