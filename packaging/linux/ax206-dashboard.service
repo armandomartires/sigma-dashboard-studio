@@ -1,0 +1,34 @@
+[Unit]
+Description=AX206 dashboard engine or paired agent
+Wants=network-online.target
+After=network-online.target systemd-tmpfiles-setup.service
+StartLimitIntervalSec=60
+StartLimitBurst=5
+
+[Service]
+Type=notify
+NotifyAccess=main
+User=ax206-dashboard
+Group=ax206-dashboard
+WorkingDirectory=/var/lib/ax206-dashboard/state
+ExecStart=/opt/ax206-dashboard/venv/bin/python -I -B -m ax206_dashboard.linux_service --config /var/lib/ax206-dashboard/config/service.json
+Restart=on-failure
+RestartSec=5
+TimeoutStartSec=60
+TimeoutStopSec=20
+UMask=0077
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+ReadWritePaths=/var/lib/ax206-dashboard/state /var/lib/ax206-dashboard/library /var/lib/ax206-dashboard/logs /var/lib/ax206-dashboard/discovery /run/lock/ax206-dashboard.lock
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target

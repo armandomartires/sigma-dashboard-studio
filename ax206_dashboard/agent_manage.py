@@ -9,7 +9,7 @@ import socket
 import ssl
 import subprocess
 import sys
-import time
+from threading import Event
 
 from ax206_dashboard.agent_transport import AgentClient
 from ax206_dashboard.compatibility import _write_new_json, local_agent_id
@@ -40,14 +40,15 @@ def pair(installation, invitation_file):
     return result
 
 
-def connect(installation, *, once=False, telemetry=False, output=False):
+def connect(installation, *, once=False, telemetry=False, output=False, stopped=None):
     from ax206_dashboard.windows_output import windows_output
 
     with windows_output() if output else nullcontext():
-        return _connect(installation, once=once, telemetry=telemetry, output=output)
+        return _connect(installation, once=once, telemetry=telemetry, output=output, stopped=stopped)
 
 
-def _connect(installation, *, once=False, telemetry=False, output=False):
+def _connect(installation, *, once=False, telemetry=False, output=False, stopped=None):
+    stopped = stopped if stopped is not None else Event()
     installation = Path(installation).absolute()
     directory = private_directory(installation / 'pairing')
     record = read_json(directory / 'credential.json')
@@ -64,7 +65,7 @@ def _connect(installation, *, once=False, telemetry=False, output=False):
         body['features'] = ['telemetry']
     if output:
         body.setdefault('features', []).append('output')
-    while True:
+    while not stopped.is_set():
         delivery = None
         try:
             result = client.call('connect', body)
@@ -78,8 +79,7 @@ def _connect(installation, *, once=False, telemetry=False, output=False):
                 client.call('samples', publisher.sample(), result['session'])
             if once:
                 return result
-            while True:
-                time.sleep(1 if publisher is not None or delivery is not None else 20)
+            while not stopped.wait(1 if publisher is not None or delivery is not None else 20):
                 if delivery is not None:
                     delivery.refresh()
                 if publisher is None:
@@ -91,12 +91,12 @@ def _connect(installation, *, once=False, telemetry=False, output=False):
         except (OSError, HTTPException):
             if once:
                 raise
-            time.sleep(5)
+            stopped.wait(5)
         except StudioError as exc:
             if once or exc.code != 'session_expired' and exc.status < 500:
                 raise
             if exc.status >= 500:
-                time.sleep(5)
+                stopped.wait(5)
         finally:
             if delivery is not None:
                 delivery.close()

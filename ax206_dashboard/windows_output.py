@@ -7,7 +7,13 @@ import os
 @contextmanager
 def windows_output():
     if os.name != 'nt':
-        yield
+        import sys
+        if sys.platform == 'linux':
+            from ax206_dashboard.linux_output import linux_output
+            with linux_output():
+                yield
+        else:
+            yield
         return
 
     import ctypes as ct

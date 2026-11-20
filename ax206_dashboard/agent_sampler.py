@@ -2,6 +2,7 @@
 
 from datetime import datetime, timezone
 from uuid import uuid4
+import sys
 
 from ax206_dashboard.plugins import FieldView, system_monitor
 from ax206_dashboard.sensors import LiveSystemSampler
@@ -18,13 +19,17 @@ class AgentSampler:
         self.sampler.configure(self.fields)
 
     def sample(self):
-        sweep = self.sampler.read(hardware=False)
+        sweep = self.sampler.read(hardware=sys.platform == 'linux')
         self.sequence += 1
         rows = []
-        # Keep the first provider deliberately small and portable. Hardware
-        # inventory extensions can use the same capability envelope later.
         supported = {'cpu-load', 'ram', 'ram-total', 'ram-used', 'host', 'uptime'}
-        for field in (item.field for item in self.fields if item.field.id in supported):
+        fields = tuple(item.field for item in self.fields)
+        if sys.platform == 'linux':
+            supported.update({'cpu-threads', 'cpu-cores', 'cpu-temp', 'net', 'net-up'})
+            fields = sweep.fields
+        selected = [field for field in fields if field.id in supported or
+                    sys.platform == 'linux' and field.id.startswith('linux-')][:128]
+        for field in selected:
             reading = sweep.readings.get(field.id)
             available = reading is not None and reading.value not in ('', '—')
             rows.append({'plugin_id': 'system-monitor', 'source_id': field.source, 'label': field.label,

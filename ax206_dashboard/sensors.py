@@ -620,6 +620,10 @@ def _hardware_sensors(reader=None) -> dict[str, dict]:
         if 'cpu-temp' not in found:
             found.update({key: value for key, value in _external_hardware().items() if key not in found})
         return found
+    from ax206_dashboard.linux_inventory import inventory
+    found.update(inventory())
+    if 'cpu-temp' in found:
+        return found
     zone = "/sys/class/thermal/thermal_zone0/temp"
     try:
         milli = int(open(zone, encoding="utf-8").read().strip())

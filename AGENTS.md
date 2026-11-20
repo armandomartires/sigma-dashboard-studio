@@ -61,6 +61,8 @@ Browser Studio also provides canvas and template authoring, versioned library sa
 
 The installed S005 engine passed both AX206 outputs under LocalService at startup and after restart. `studio.cmd` opens Browser Studio by default through the service-published loopback address. The address record contains the port and service process ID. Operators retrieve the access code separately. The desktop app remains available through `python -m ax206_dashboard ui`. This workstation service uses Manual startup.
 
+Linux packaging supports engine-only, paired-agent and combined roles under a dedicated non-login systemd account. Runtime and private data/configuration are separate; AX206-only udev permissions and a shared flock protect local output. Native CPU topology and readable hwmon temperature/fan inventory extend the bounded Linux telemetry feed. The raster renderer does not require Tk. AlmaLinux 10 WSL2 passed lifecycle, permissions, retained-data uninstall and zero-local-panel engine output to both physical Windows AX206s, including engine restart and Stop. The original Windows service was restored. Independent Linux cold boot and direct Linux USB remain unqualified. See docs/linux-service.md.
+
 ## Environment
 
 The only tier is this workstation. Secrets live in a local `.env` (`secrets.conf`).
