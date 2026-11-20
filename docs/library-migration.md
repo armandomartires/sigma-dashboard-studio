@@ -18,8 +18,9 @@ The command publishes a complete new snapshot and fails if the destination
 already exists. Roll back by reopening the version 1 installation and library
 in Studio. The export leaves their files in place and byte-for-byte intact.
 The current Studio launch and restore paths continue to use version 1. The
-snapshot covers layout and output identities. Plugin configuration, widget
-defaults and runtime setting migration remain separate work.
+snapshot covers layout and output identities. To migrate plugin configuration,
+widget defaults and supported runtime settings into a runnable copy, use the
+[Browser Studio cutover rehearsal](browser-cutover.md).
 
 ## Snapshot and references
 

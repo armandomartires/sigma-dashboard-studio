@@ -57,6 +57,8 @@ The Windows service serves the local browser operator screen on loopback and pre
 
 The service optionally exposes a separate TLS agent endpoint with explicit one-use invitations, persisted installation UUIDs, private local credentials and durable revocation. Agent protocol 1 separately negotiates telemetry and output permissions. Qualified nested/secondary source bindings resolve mixed-host readings, and revisioned per-output poll/claim/result delivery fences old sessions, Stop and replacement. Browser Studio filters source hosts and uses fully qualified display targets. AlmaLinux 10 in WSL2 supplies real Linux telemetry to both Windows AX206s in the isolated S004 rehearsal; another physical host and Linux USB remain unqualified. Browser operator authority stays on loopback. See docs/paired-agents.md.
 
+Browser Studio also provides canvas and template authoring, versioned library saves, nested compound drafts, saved widgets and defaults, data-source settings, and Mosaic calibration and independent slice retry. Canvas saves keep output assignments separate. Designer and Mosaic preview through the engine raster, and output commands run on the assignment owner. The S005 rehearsal exercised both physical AX206s from a copied installation and restored the installed service. See docs/browser-studio.md and docs/browser-cutover.md.
+
 ## Environment
 
 The only tier is this workstation. Secrets live in a local `.env` (`secrets.conf`).
