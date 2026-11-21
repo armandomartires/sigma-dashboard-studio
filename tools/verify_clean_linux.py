@@ -38,6 +38,22 @@ def field(name):
     return command('systemctl', 'show', 'ax206-dashboard', '-p', name, '--value').stdout.strip()
 
 
+def browser_call(host, path, body=None, token=None):
+    client = HTTPConnection(host, timeout=10)
+    try:
+        headers = {'Origin': 'http://' + host, 'Content-Type': 'application/json'}
+        if token:
+            headers['Authorization'] = 'Bearer ' + token
+        client.request('GET' if body is None else 'POST', '/api/v1/' + path,
+                       None if body is None else json.dumps(body), headers)
+        response = client.getresponse()
+        if not 200 <= response.status < 300:
+            raise ValueError(f'The loopback browser request failed: HTTP {response.status}.')
+        return json.loads(response.read())
+    finally:
+        client.close()
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--input', type=Path, required=True)
@@ -118,22 +134,8 @@ def main():
                 raise ValueError('The service account, zero-panel state or write readiness failed.')
             host = urlsplit(status['browser']['url']).netloc
             access = json.loads((DATA / 'state/browser-access.json').read_text())['access_code']
-            def call(path, body=None, token=None):
-                client = HTTPConnection(host, timeout=10)
-                try:
-                    headers = {'Origin': 'http://' + host, 'Content-Type': 'application/json'}
-                    if token:
-                        headers['Authorization'] = 'Bearer ' + token
-                    client.request('GET' if body is None else 'POST', '/api/v1/' + path,
-                                   None if body is None else json.dumps(body), headers)
-                    response = client.getresponse()
-                    if response.status != 200:
-                        raise ValueError('The loopback browser request failed.')
-                    return json.loads(response.read())
-                finally:
-                    client.close()
-            token = call('session', {'access_code': access})['token']
-            if call('status', token=token)['panels']:
+            token = browser_call(host, 'session', {'access_code': access})['token']
+            if browser_call(host, 'status', token=token)['panels']:
                 raise ValueError('An unexpected display appeared in the clean container.')
             return {'pid': pid, 'uid': uid, 'role': role, 'browser': 'listening', 'zero_panels': True}
 

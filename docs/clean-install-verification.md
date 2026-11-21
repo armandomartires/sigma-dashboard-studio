@@ -52,3 +52,20 @@ report the outer WSL environment instead of the nested container.
 Native macOS, physical Linux cold boot/direct USB and automatic installer
 upgrade/rollback remain separate qualification requirements. See
 [release verification](release-verification.md).
+
+## Recorded result, 2026-11-21
+
+Both disposable lifecycle checks passed. Windows Sandbox build 26100/Python
+3.14.3 used clean integration candidate `5a7a609`. Fresh AlmaLinux 10.3/Python
+3.12.16 under WSL2 used corrected candidate `16267b1`. Its PID 1 was systemd 257;
+the shared kernel was WSL2 6.18.58.1. No USB devices were exposed to either guest.
+The workstation Windows registration and private data still match both earlier
+offline baselines; both AX206s acknowledged fresh frames and the paired agent
+remained connected. The stopped/disabled outer Linux test runtime was separately
+hardened from imported 0777 modes to root-owned non-writable code; runtime/data
+bytes and its inactive/disabled unit state were preserved.
+
+See [allowlisted evidence](../.ai/reviews/S006-clean-install-verification.json)
+and [qualification review](../.ai/reviews/S006-clean-install-verification.md).
+The configuration follows Microsoft's [Windows Sandbox configuration reference](https://learn.microsoft.com/en-us/windows/security/application-security/application-isolation/windows-sandbox/windows-sandbox-configure-using-wsb-file).
+The Linux isolation/boot limits follow the [systemd-nspawn manual](https://www.freedesktop.org/software/systemd/man/latest/systemd-nspawn.html).

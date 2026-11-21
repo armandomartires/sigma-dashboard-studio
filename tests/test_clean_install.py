@@ -13,6 +13,22 @@ from tools.prepare_clean_windows_sandbox import configuration
 from tools.verify_clean_linux import guard_guest as linux_guard
 
 
+def test_clean_probe_accepts_real_browser_session_created_response():
+    from secrets import token_urlsafe
+    from ax206_dashboard.studio_http import StudioServer
+    from tools.verify_clean_linux import browser_call
+    code = token_urlsafe(32)
+    server = StudioServer(None, code, 0)
+    try:
+        token = browser_call(server.host, 'session', {'access_code': code})['token']
+        server.authorize('Bearer ' + token)
+        with pytest.raises(ValueError, match='HTTP 401'):
+            browser_call(server.host, 'session', {'access_code': token_urlsafe(32)})
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
 @pytest.mark.skipif(sys.platform != 'linux', reason='POSIX runtime ownership and symlinks')
 def test_linux_runtime_protects_windows_modes_without_changing_link_targets(tmp_path, monkeypatch):
     from tools.install_linux_service import protect_runtime

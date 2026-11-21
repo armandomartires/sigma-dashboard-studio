@@ -37,8 +37,8 @@ survived rollback reads. There is no new runnable data schema in T003.
 
 | Host | Engine / agent / combined | Metrics | Output driver | Install and upgrade evidence |
 |---|---|---|---|---|
-| This Windows workstation, x64 | Installed S005 LocalService engine/combined and paired WSL agent previously qualified; T003 isolated processes pass | Native CPU, RAM, uptime, drives and network; optional hardware-provider values require its supported sensors | Two physical AX206s qualified; initial wire checks use fake sinks, while the native follow-up verified candidate SCM writes on both panels and restored S005 | Candidate private runtime built and checked, fresh staging and data upgrade/restore/rollback pass. SCM runtime handover/restart/rollback and rejected-start recovery passed with both AX206s; the original service was restored. Clean candidate installer and candidate cold boot remain pending |
-| AlmaLinux 10 WSL2, x64 | T001 systemd engine/agent/combined lifecycle qualified in WSL; T003 isolated processes pass | Native Linux CPU, memory, uptime and root-volume inventory; optional values depend on exposed sysfs | Linux engine to both Windows AX206s previously qualified. Direct Linux AX206 USB **unqualified** | Fresh pinned venv, candidate package/data checks and upgrade/restore/rollback pass. Isolated WSL systemd runtime handover/restart/rollback and rejected-start recovery passed with fixture assignments. Clean-host installer, independent Linux boot and direct USB remain pending |
+| This Windows workstation, x64 | Installed S005 LocalService engine/combined and paired WSL agent previously qualified; T003 isolated processes pass | Native CPU, RAM, uptime, drives and network; optional hardware-provider values require its supported sensors | Two physical AX206s qualified; initial wire checks use fake sinks, while the native follow-up verified candidate SCM writes on both panels and restored S005 | SCM runtime handover/restart/rollback and rejected-start recovery passed with both AX206s; original service restored. Fresh Windows 11 build 26100 Sandbox installer, Manual registration, LocalService/SID, restart, retained-data uninstall and reinstall passed. Candidate cold boot and automatic installer upgrade/rollback remain pending |
+| AlmaLinux 10 WSL2, x64 | T001 systemd engine/agent/combined lifecycle qualified in WSL; T003 isolated processes pass | Native Linux CPU, memory, uptime and root-volume inventory; optional values depend on exposed sysfs | Linux engine to both Windows AX206s previously qualified. Direct Linux AX206 USB **unqualified** | Isolated WSL systemd runtime handover/restart/rollback and rejected-start recovery passed with fixture assignments. Fresh AlmaLinux 10.3 nspawn userspace installer, protected runtime, engine/combined lifecycle, unpaired-agent rejection, lock and retained-data uninstall passed. Shared WSL kernel, no USB; physical cold boot, direct USB and automatic installer upgrade/rollback remain pending |
 | macOS Intel / Apple Silicon | Source candidate for launchd engine/agent/combined; **native unqualified** | CPU, memory, uptime and root-volume readers tested with fixtures only. GPU/VRAM, temperatures, fans and native network inventory unavailable | AX206 implementation packaged; native permissions, transfers, detach/replug **unqualified** | Source bundle/plist and rollback fixtures pass; native install, update, rollback, uninstall, boot and real counters all pending |
 
 Unavailable metrics stay unavailable rather than borrowing another host's value.
@@ -132,9 +132,14 @@ Actual Windows SCM and WSL systemd runtime upgrade, restart, rollback and
 rejected-start recovery subsequently passed; see
 [native supervisor verification](service-upgrade-verification.md). The original
 Windows service and assignments were restored. This closes runtime handover on
-these hosts, separately from clean candidate installer/re-registration testing.
+these hosts. Subsequent [disposable clean-installer verification](clean-install-verification.md)
+passed in Windows Sandbox and a fresh AlmaLinux 10.3 nspawn userspace under WSL2.
+The latter exposed and fixed writable application modes imported from Windows.
+It does not establish physical Linux boot or USB support. Windows retained-data
+reinstall passed; the Linux fresh installer correctly refuses retained data.
 
 Release promotion remains gated on native macOS acceptance, independent Linux
-boot/direct USB, clean candidate installer/platform/architecture coverage and a
+boot/direct USB, native macOS clean installer/platform/architecture coverage,
+candidate cold boot and automatic installer upgrade/rollback, and a
 signing/distribution decision. Passing the available supervisor and portable
 checks does not close those gates.
