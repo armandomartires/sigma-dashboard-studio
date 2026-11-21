@@ -19,7 +19,7 @@ def build(output):
                     ignore=shutil.ignore_patterns('__pycache__', '*.pyc'))
     shutil.copyfile(source / 'tools/install_macos_service.py', output / 'install.py')
     shutil.copyfile(source / 'tools/qualify_macos_service.py', output / 'qualify.py')
-    for name in ('macos-service.md', 'paired-agents.md', 'release-verification.md'):
+    for name in ('macos-service.md', 'paired-agents.md', 'release-verification.md', 'service-upgrade-verification.md'):
         shutil.copyfile(source / 'docs' / name, output / name)
     # Inspectable reference only; installation generates the concrete release path.
     layout = Installation()

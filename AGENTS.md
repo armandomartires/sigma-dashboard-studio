@@ -73,6 +73,15 @@ checks pass on Windows and WSL. This does not qualify native macOS, independent
 Linux cold boot/direct USB, or candidate native service replacement. The installed
 S005 Windows service remains the output owner. See docs/release-verification.md.
 
+S006 runtime handover also passed actual Windows SCM and WSL systemd upgrade,
+restart, rollback and recovery after rejected configuration startup. Windows
+used copied private data and both physical AX206s under LocalService; its original
+registration, startup policy, private bytes and active assignments were restored.
+WSL used an isolated unit with fixture assignments and no USB. Restored Windows
+subdirectories have protected DACLs and require explicit dedicated-service SID
+grants on every object before use. These rehearsals do not qualify fresh candidate
+installers, physical Linux boot/USB or macOS. See docs/service-upgrade-verification.md.
+
 ## Environment
 
 The only tier is this workstation. Secrets live in a local `.env` (`secrets.conf`).

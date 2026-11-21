@@ -37,8 +37,8 @@ survived rollback reads. There is no new runnable data schema in T003.
 
 | Host | Engine / agent / combined | Metrics | Output driver | Install and upgrade evidence |
 |---|---|---|---|---|
-| This Windows workstation, x64 | Installed S005 LocalService engine/combined and paired WSL agent previously qualified; T003 isolated processes pass | Native CPU, RAM, uptime, drives and network; optional hardware-provider values require its supported sensors | Two physical AX206s previously qualified; T003 uses fake sinks and leaves installed S005 running | Candidate private runtime built and checked, fresh staging and data upgrade/restore/rollback pass. Candidate SCM replacement and candidate cold boot remain pending |
-| AlmaLinux 10 WSL2, x64 | T001 systemd engine/agent/combined lifecycle qualified in WSL; T003 isolated processes pass | Native Linux CPU, memory, uptime and root-volume inventory; optional values depend on exposed sysfs | Linux engine to both Windows AX206s previously qualified. Direct Linux AX206 USB **unqualified** | Fresh pinned venv, candidate package/data checks and upgrade/restore/rollback pass. Independent Linux machine boot and candidate system-service replacement remain pending |
+| This Windows workstation, x64 | Installed S005 LocalService engine/combined and paired WSL agent previously qualified; T003 isolated processes pass | Native CPU, RAM, uptime, drives and network; optional hardware-provider values require its supported sensors | Two physical AX206s qualified; initial wire checks use fake sinks, while the native follow-up verified candidate SCM writes on both panels and restored S005 | Candidate private runtime built and checked, fresh staging and data upgrade/restore/rollback pass. SCM runtime handover/restart/rollback and rejected-start recovery passed with both AX206s; the original service was restored. Clean candidate installer and candidate cold boot remain pending |
+| AlmaLinux 10 WSL2, x64 | T001 systemd engine/agent/combined lifecycle qualified in WSL; T003 isolated processes pass | Native Linux CPU, memory, uptime and root-volume inventory; optional values depend on exposed sysfs | Linux engine to both Windows AX206s previously qualified. Direct Linux AX206 USB **unqualified** | Fresh pinned venv, candidate package/data checks and upgrade/restore/rollback pass. Isolated WSL systemd runtime handover/restart/rollback and rejected-start recovery passed with fixture assignments. Clean-host installer, independent Linux boot and direct USB remain pending |
 | macOS Intel / Apple Silicon | Source candidate for launchd engine/agent/combined; **native unqualified** | CPU, memory, uptime and root-volume readers tested with fixtures only. GPU/VRAM, temperatures, fans and native network inventory unavailable | AX206 implementation packaged; native permissions, transfers, detach/replug **unqualified** | Source bundle/plist and rollback fixtures pass; native install, update, rollback, uninstall, boot and real counters all pending |
 
 Unavailable metrics stay unavailable rather than borrowing another host's value.
@@ -128,7 +128,13 @@ Keep the complete previous runtime as well as the data snapshot for rollback.
 Rehearsal directories contain temporary keys and private copies; publish only
 the allowlisted summary report, never those directories wholesale.
 
+Actual Windows SCM and WSL systemd runtime upgrade, restart, rollback and
+rejected-start recovery subsequently passed; see
+[native supervisor verification](service-upgrade-verification.md). The original
+Windows service and assignments were restored. This closes runtime handover on
+these hosts, separately from clean candidate installer/re-registration testing.
+
 Release promotion remains gated on native macOS acceptance, independent Linux
-boot/direct USB, candidate native service upgrade/rollback, platform/architecture
-coverage, and a signing/distribution decision. See the platform lifecycle guides
-and the S006 task evidence; passing portable checks does not close these gates.
+boot/direct USB, clean candidate installer/platform/architecture coverage and a
+signing/distribution decision. Passing the available supervisor and portable
+checks does not close those gates.
