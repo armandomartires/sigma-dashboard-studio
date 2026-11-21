@@ -1,6 +1,8 @@
 """Update failures must restore the previous runtime and exact private state."""
 
 from pathlib import Path
+import subprocess
+import sys
 
 import pytest
 
@@ -185,3 +187,42 @@ def test_maintenance_lock_excludes_another_update(tmp_path):
         with pytest.raises(OSError):
             with maintenance_lock(tmp_path / 'maintenance.lock'):
                 pytest.fail('Concurrent update acquired the maintenance lock')
+
+
+@pytest.mark.parametrize('change', ['host', 'container', 'registered', 'marker'])
+def test_extended_role_probe_refuses_existing_host_registration(change):
+    from tools.verify_linux_update_roles import guard_guest
+    record = {'purpose': 'ax206-s006-clean-nspawn', 'nonce': 'test', 'machine': 'guest', 'host_name': 'host'}
+    hostname, container, registered = 'guest', 'systemd-nspawn', False
+    if change == 'host': hostname = 'host'
+    if change == 'container': container = 'wsl'
+    if change == 'registered': registered = True
+    if change == 'marker': record['nonce'] = ''
+    with pytest.raises(ValueError, match='marked retained disposable guest'):
+        guard_guest(record, hostname, container, registered=registered)
+
+
+@pytest.mark.skipif(sys.platform != 'linux', reason='Linux systemd management')
+@pytest.mark.parametrize('loaded,active,allowed', [('loaded', 'inactive', True),
+                                                  ('not-found', 'inactive', False),
+                                                  ('loaded', 'failed', False)])
+def test_linux_start_handles_collected_inactive_unit_but_keeps_reset_failures(monkeypatch, loaded, active, allowed):
+    import ax206_dashboard.linux_update as module
+    backend = module.LinuxUpdate()
+    monkeypatch.setattr(backend, 'field', lambda name: {'LoadState': loaded, 'ActiveState': active}[name])
+    reset = subprocess.CompletedProcess(['systemctl', 'reset-failed'], 1, '', 'unit not loaded')
+    calls = []
+    def run(arguments, **kwargs):
+        calls.append(arguments)
+        result = reset if arguments[1] == 'reset-failed' else subprocess.CompletedProcess(arguments, 0, '', '')
+        if kwargs.get('check'):
+            result.check_returncode()
+        return result
+    monkeypatch.setattr(module.subprocess, 'run', run)
+    if allowed:
+        backend.start()
+        assert calls[-1] == ['systemctl', 'start', 'ax206-dashboard']
+    else:
+        with pytest.raises(subprocess.CalledProcessError):
+            backend.start()
+        assert ['systemctl', 'start', 'ax206-dashboard'] not in calls

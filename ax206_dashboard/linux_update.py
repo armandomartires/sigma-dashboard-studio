@@ -67,7 +67,14 @@ class LinuxUpdate:
             raise ValueError('The service did not stop; refusing runtime replacement.')
 
     def start(self):
-        command('systemctl', 'reset-failed', 'ax206-dashboard')
+        reset = subprocess.run(['systemctl', 'reset-failed', 'ax206-dashboard'],
+                               capture_output=True, text=True, timeout=30)
+        if reset.returncode:
+            # systemd may garbage-collect a disabled inactive unit between calls.
+            # Loading its verified unit afresh is safe; a failed/unloadable unit
+            # still requires a successful reset before recovery startup.
+            if self.field('LoadState') != 'loaded' or self.field('ActiveState') != 'inactive':
+                reset.check_returncode()
         command('systemctl', 'start', 'ax206-dashboard')
 
     def prepare(self, package, workspace, wheelhouse):
