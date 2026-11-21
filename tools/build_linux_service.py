@@ -3,6 +3,10 @@
 import argparse
 from pathlib import Path
 import shutil
+import sys
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from ax206_dashboard.release import record
 
 
 def build(output):
@@ -13,8 +17,9 @@ def build(output):
                     ignore=shutil.ignore_patterns('__pycache__', '*.pyc'))
     shutil.copytree(source / 'packaging/linux', output / 'systemd')
     shutil.copyfile(source / 'tools/install_linux_service.py', output / 'install.py')
-    for name in ('linux-service.md', 'paired-agents.md'):
+    for name in ('linux-service.md', 'paired-agents.md', 'release-verification.md'):
         shutil.copyfile(source / 'docs' / name, output / name)
+    record(output, source, 'linux-source')
 
 
 if __name__ == '__main__':

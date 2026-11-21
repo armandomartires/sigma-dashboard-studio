@@ -130,7 +130,7 @@ class SessionStore:
         if not self.path.exists():
             return None
         raw = json.loads(self.path.read_text(encoding='utf-8'))
-        if not isinstance(raw, dict) or raw.get('version') != 1:
+        if not isinstance(raw, dict) or type(raw.get('version')) is not int or raw['version'] != 1:
             raise ValueError('Unsupported saved dashboard session.')
         raw['widgets'] = clean_widgets(raw.get('widgets'))
         active = raw.get('active', {})

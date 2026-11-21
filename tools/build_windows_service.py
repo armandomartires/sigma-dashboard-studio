@@ -9,10 +9,14 @@ import sys
 
 from packaging.requirements import Requirement
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from ax206_dashboard.release import check_dependencies, record
+
 
 def build(output):
     if os.name != 'nt':
         raise ValueError('Build the Windows package with an installed Windows Python.')
+    check_dependencies()
     source = Path(__file__).resolve().parent.parent
     base = Path(sys.base_prefix)
     python_dll = f'python{sys.version_info.major}{sys.version_info.minor}.dll'
@@ -53,10 +57,11 @@ def build(output):
     shutil.copytree(source / 'ax206_dashboard', site / 'ax206_dashboard',
                     ignore=shutil.ignore_patterns('__pycache__', '*.pyc'))
     for name in ('windows-service.md', 'windows-service-lifecycle.md', 'browser-studio.md', 'browser-cutover.md',
-                 'library-migration.md', 'paired-agents.md'):
+                 'library-migration.md', 'paired-agents.md', 'release-verification.md'):
         shutil.copyfile(source / 'docs' / name, output / name)
     (output / 'runtime-versions.txt').write_text(
         '\n'.join([f'Python {sys.version.split()[0]}', *sorted(versions)]) + '\n', encoding='utf-8')
+    record(output, source, 'windows-runtime')
 
 
 if __name__ == '__main__':
