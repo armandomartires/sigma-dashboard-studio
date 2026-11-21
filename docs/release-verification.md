@@ -147,7 +147,8 @@ the operator CLI. See [transaction evidence](../.ai/reviews/S006-package-transac
 macOS is on hold and outside the active Windows/Linux qualification. Candidate
 Windows boot is [prepared but disabled](windows-boot-verification.md), awaiting a
 coordinated full shutdown/power-on; independent Linux boot/direct USB still needs
-a physical host and panel. Internal unsigned evaluation archives have verified
+a physical host and panel. The user confirmed no physical Linux host is available;
+those checks are blocked on hardware. Internal unsigned evaluation archives have verified
 package inventories and SHA-256 checksums. No signing identity/feed/public release
 is configured; the current distribution mode remains internal evaluation while
 public signing requirements are pending. Other architectures/OS versions and

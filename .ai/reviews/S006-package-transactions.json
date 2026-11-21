@@ -312,10 +312,15 @@
   "cleanup": "all task guests powered off; outer Linux service inactive/disabled; original Windows service Running/Manual; one existing paired agent connected",
   "pending": [
     "coordinated Windows full shutdown/manual power-on and pre-sign-in verification",
-    "physical Linux host cold boot/direct AX206 USB/replug",
     "public signing/channel requirements (internal unsigned evaluation remains the interim mode)"
   ],
   "on_hold": [
     "all native macOS qualification by explicit user request"
-  ]
+  ],
+  "blocked_verification": [
+    "physical Linux cold boot/direct AX206 USB/replug: user confirmed no physical Linux host is available"
+  ],
+  "hardware_availability": {
+    "physical_linux_host": "unavailable, confirmed by user on 2026-11-21"
+  }
 }

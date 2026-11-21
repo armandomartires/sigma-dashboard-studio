@@ -94,8 +94,9 @@ mode, with no public release/tag/feed or production promotion.
 
 Remaining active verification requires a coordinated full Windows shutdown and
 manual power-on, plus an independent physical Linux host/panel for cold boot,
-USB permissions/transfers and replug. Availability was asked; none is available
-to this agent yet. macOS stays on explicit hold. Other architectures/OS versions,
+USB permissions/transfers and replug. The user subsequently confirmed that no
+physical Linux host is available, so those checks are blocked on hardware.
+macOS stays on explicit hold. Other architectures/OS versions,
 unattended power-loss recovery and public signed production distribution remain
 outside the tested internal candidate. !5 targets integration
 `codex/s005-browser-authoring`; `main` still contains the old S001 baseline.
