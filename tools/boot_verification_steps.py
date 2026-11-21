@@ -8,8 +8,10 @@ def verify(backend, report):
         report['candidate'] = backend.observe_candidate()
     finally:
         backend.restore_original()
-        report['original_restored'] = backend.audit_original()
-        backend.finish()
-        backend.persist(report)
+        try:
+            report['original_restored'] = backend.audit_original()
+        finally:
+            backend.finish()
+            backend.persist(report)
     report['result'] = 'passed'
     backend.persist(report)

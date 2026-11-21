@@ -65,3 +65,21 @@ This supports explicit local package transactions. It does not claim unattended
 power-loss recovery, public artifact authentication, a release feed, physical
 Linux boot/USB qualification or macOS support. macOS is on hold by user request.
 See [release verification](release-verification.md) for actual platform results.
+
+## Recorded qualification
+
+Windows Sandbox build 26100/Python 3.14.3 passed actual package upgrade, explicit
+rollback and injected-start-failure automatic recovery, preserving the SCM policy
+and exact previous application-code/private bytes. The whole previous runtime is
+retained by directory rename. Linux engine passed in fresh AlmaLinux
+10.3 nspawn userspace under WSL2; combined, paired telemetry-only and paired
+output-capable agent roles also passed with unprivileged PIDs and six fresh numeric
+sources over real TLS in every agent phase. The packaged Linux operator CLI
+preserved an initially stopped/disabled service through upgrade and rollback.
+The latter exercises the disabled/inactive unit collection edge case fixed in
+the installer. Neither guest exposed a physical USB panel.
+
+These results qualify explicit local installer transactions on the tested x64
+environments. Independent Linux cold boot/direct USB and the coordinated Windows
+candidate power cycle remain pending. macOS is on hold. Private transaction data
+stays local; see [allowlisted evidence](../.ai/reviews/S006-package-transactions.json).

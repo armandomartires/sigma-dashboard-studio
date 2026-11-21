@@ -59,6 +59,9 @@ def interactive_users_present():
         raise ct.WinError(ct.get_last_error())
     try:
         for index in range(count.value):
+            # Session 0 is services; listening/reset/down/init stations are not sign-ins.
+            if sessions[index].identifier == 0 or sessions[index].state >= 6:
+                continue
             value, size = wt.LPWSTR(), wt.DWORD()
             if not api.WTSQuerySessionInformationW(None, sessions[index].identifier, 5, ct.byref(value), ct.byref(size)):
                 raise ct.WinError(ct.get_last_error())

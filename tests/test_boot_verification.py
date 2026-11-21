@@ -8,7 +8,7 @@ from tools.boot_verification_steps import verify
 from tools.qualify_windows_boot import task_xml
 
 
-@pytest.mark.parametrize('phase', ['confirm_boot', 'observe_candidate', None])
+@pytest.mark.parametrize('phase', ['confirm_boot', 'observe_candidate', 'audit_original', None])
 def test_boot_probe_unconditionally_restores_and_audits(phase):
     events = []
     class Backend:
