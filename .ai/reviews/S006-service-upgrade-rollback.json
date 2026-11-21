@@ -1,0 +1,265 @@
+{
+  "format": "ax206-native-supervisor-qualification",
+  "version": 1,
+  "date": "2026-11-21",
+  "candidate_application_commit": "e2ee51f302b1e9609fcd7d7620b4ec3e9a5b9e4a",
+  "windows": {
+    "started_utc": "2026-11-21T00:41:10.082340+00:00",
+    "result": "passed",
+    "scope": "SCM runtime handover on a private copy; original installation retained",
+    "checks": {
+      "original_before": {
+        "pid": 51380,
+        "runtime": "original",
+        "account": "LocalService",
+        "service_sid_enabled": true,
+        "saved_panels": 2,
+        "active_designers": [
+          "port 8.1",
+          "port 8.4"
+        ],
+        "mosaic_active": false,
+        "writes": {
+          "port:2:8.1": 2,
+          "port:2:8.4": 2
+        },
+        "durable_data_preserved": true
+      },
+      "previous_copy": {
+        "pid": 43668,
+        "runtime": "previous",
+        "account": "LocalService",
+        "service_sid_enabled": true,
+        "saved_panels": 2,
+        "active_designers": [
+          "port 8.1",
+          "port 8.4"
+        ],
+        "mosaic_active": false,
+        "writes": {
+          "port:2:8.1": 2,
+          "port:2:8.4": 2
+        },
+        "durable_data_preserved": true
+      },
+      "upgrade": {
+        "pid": 9444,
+        "runtime": "candidate",
+        "account": "LocalService",
+        "service_sid_enabled": true,
+        "saved_panels": 2,
+        "active_designers": [
+          "port 8.1",
+          "port 8.4"
+        ],
+        "mosaic_active": false,
+        "writes": {
+          "port:2:8.1": 2,
+          "port:2:8.4": 2
+        },
+        "durable_data_preserved": true
+      },
+      "candidate_restart": {
+        "pid": 52624,
+        "runtime": "candidate",
+        "account": "LocalService",
+        "service_sid_enabled": true,
+        "saved_panels": 2,
+        "active_designers": [
+          "port 8.1",
+          "port 8.4"
+        ],
+        "mosaic_active": false,
+        "writes": {
+          "port:2:8.1": 2,
+          "port:2:8.4": 2
+        },
+        "durable_data_preserved": true
+      },
+      "rollback": {
+        "pid": 47212,
+        "runtime": "previous",
+        "account": "LocalService",
+        "service_sid_enabled": true,
+        "saved_panels": 2,
+        "active_designers": [
+          "port 8.1",
+          "port 8.4"
+        ],
+        "mosaic_active": false,
+        "writes": {
+          "port:2:8.1": 2,
+          "port:2:8.4": 2
+        },
+        "durable_data_preserved": true
+      },
+      "rejected_startup": {
+        "rejected": true,
+        "scm_stopped": true
+      },
+      "recovery_after_rejection": {
+        "pid": 18368,
+        "runtime": "previous",
+        "account": "LocalService",
+        "service_sid_enabled": true,
+        "saved_panels": 2,
+        "active_designers": [
+          "port 8.1",
+          "port 8.4"
+        ],
+        "mosaic_active": false,
+        "writes": {
+          "port:2:8.1": 2,
+          "port:2:8.4": 2
+        },
+        "durable_data_preserved": true
+      },
+      "original_after": {
+        "pid": 25384,
+        "runtime": "restored",
+        "account": "LocalService",
+        "service_sid_enabled": true,
+        "saved_panels": 2,
+        "active_designers": [
+          "port 8.1",
+          "port 8.4"
+        ],
+        "mosaic_active": false,
+        "writes": {
+          "port:2:8.1": 2,
+          "port:2:8.4": 2
+        },
+        "durable_data_preserved": true
+      }
+    },
+    "rehearsal_passed": true,
+    "original_restored": true
+  },
+  "linux_wsl": {
+    "result": "passed",
+    "started_utc": "2026-11-21T00:40:09.670067+00:00",
+    "scope": "WSL systemd runtime handover; fixture assignments and no USB",
+    "unit": "ax206-s006-upgrade-4eef590282a34bb590a94787c2363b8a.service",
+    "checks": {
+      "original_before": {
+        "original_stopped_disabled_preserved": true,
+        "original_data_preserved": true
+      },
+      "previous_copy": {
+        "pid": 76429,
+        "uid": 997,
+        "runtime": "previous",
+        "browser": "listening",
+        "saved_panels": 2,
+        "active_designers": [
+          "Right"
+        ],
+        "mosaic_active": true,
+        "no_local_usb_claimed": true,
+        "durable_data_preserved": true
+      },
+      "upgrade": {
+        "pid": 76486,
+        "uid": 997,
+        "runtime": "candidate",
+        "browser": "listening",
+        "saved_panels": 2,
+        "active_designers": [
+          "Right"
+        ],
+        "mosaic_active": true,
+        "no_local_usb_claimed": true,
+        "durable_data_preserved": true
+      },
+      "candidate_restart": {
+        "pid": 76543,
+        "uid": 997,
+        "runtime": "candidate",
+        "browser": "listening",
+        "saved_panels": 2,
+        "active_designers": [
+          "Right"
+        ],
+        "mosaic_active": true,
+        "no_local_usb_claimed": true,
+        "durable_data_preserved": true
+      },
+      "rollback": {
+        "pid": 76599,
+        "uid": 997,
+        "runtime": "previous",
+        "browser": "listening",
+        "saved_panels": 2,
+        "active_designers": [
+          "Right"
+        ],
+        "mosaic_active": true,
+        "no_local_usb_claimed": true,
+        "durable_data_preserved": true
+      },
+      "rejected_startup": {
+        "rejected": true,
+        "systemd_failed": true,
+        "main_pid": "0"
+      },
+      "recovery_after_rejection": {
+        "pid": 76699,
+        "uid": 997,
+        "runtime": "previous",
+        "browser": "listening",
+        "saved_panels": 2,
+        "active_designers": [
+          "Right"
+        ],
+        "mosaic_active": true,
+        "no_local_usb_claimed": true,
+        "durable_data_preserved": true
+      },
+      "original_after": {
+        "original_stopped_disabled_preserved": true,
+        "original_data_preserved": true
+      }
+    },
+    "rehearsal_passed": true,
+    "original_restored": true
+  },
+  "final_windows_audit": {
+    "result": "passed",
+    "checks": {
+      "s006-windows-upgrade-1": {
+        "registration_identical": true,
+        "config_state_library_identical": true
+      },
+      "s006-windows-upgrade-2": {
+        "registration_identical": true,
+        "config_state_library_identical": true
+      },
+      "final_original_writes": {
+        "port:2:8.1": 2,
+        "port:2:8.4": 2
+      },
+      "connected_agents": 1
+    }
+  },
+  "initial_windows_trial": {
+    "result": "failed and recovered",
+    "cause": "protected restored subdirectories lacked dedicated service SID grants",
+    "fix": "grant the dedicated service SID on every copied directory and file",
+    "original_runtime_and_private_data_preserved": true
+  },
+  "remaining_gates": [
+    "native macOS",
+    "independent physical Linux cold boot and direct USB",
+    "clean candidate installer/re-registration and automatic installer upgrade transaction coverage",
+    "candidate cold boot, platform/architecture coverage and signing/distribution decision"
+  ],
+  "regression": {
+    "windows_passed": 641,
+    "windows_skipped": 4,
+    "windows_collected": 645,
+    "linux_focused_passed": 72,
+    "linux_focused_skipped": 1,
+    "mutation_expected_failures": 6,
+    "restored_tool_tests_passed": 9
+  }
+}

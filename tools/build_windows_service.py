@@ -57,7 +57,7 @@ def build(output):
     shutil.copytree(source / 'ax206_dashboard', site / 'ax206_dashboard',
                     ignore=shutil.ignore_patterns('__pycache__', '*.pyc'))
     for name in ('windows-service.md', 'windows-service-lifecycle.md', 'browser-studio.md', 'browser-cutover.md',
-                 'library-migration.md', 'paired-agents.md', 'release-verification.md'):
+                 'library-migration.md', 'paired-agents.md', 'release-verification.md', 'service-upgrade-verification.md'):
         shutil.copyfile(source / 'docs' / name, output / name)
     (output / 'runtime-versions.txt').write_text(
         '\n'.join([f'Python {sys.version.split()[0]}', *sorted(versions)]) + '\n', encoding='utf-8')
