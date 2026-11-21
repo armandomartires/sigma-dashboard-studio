@@ -41,6 +41,7 @@ def main():
     parser.add_argument('--guard', type=Path, required=True)
     parser.add_argument('--output', type=Path, required=True)
     parser.add_argument('--shutdown', action='store_true')
+    parser.add_argument('--upgrade-package', type=Path)
     args = parser.parse_args()
     if args.output.exists():
         parser.error('Use a fresh output path.')
@@ -119,6 +120,20 @@ def main():
 
         manager('start')
         report['checks']['first_start'] = verify_running()
+        if args.upgrade_package is not None:
+            from ax206_dashboard.windows_update import WindowsUpdate
+            from package_update_probe import exercise
+            # The outer fresh-guest guard already excludes the workstation.
+            import winreg
+            def registration():
+                with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, r'SYSTEM\CurrentControlSet\Services\AX206DashboardEngine') as key:
+                    return {name: winreg.QueryValueEx(key, name) for name in ('ImagePath', 'ObjectName', 'Start',
+                            'ServiceSidType', 'FailureActions', 'FailureActionsOnNonCrashFailures')}
+            policy = registration()
+            report['checks']['package_transactions'] = exercise(WindowsUpdate(), args.upgrade_package, verify_running)
+            if registration() != policy:
+                raise ValueError('Package transactions changed the original SCM policy.')
+            report['checks']['scm_policy_preserved'] = True
         manager('stop')
         before = durable(data)
         manager('start')

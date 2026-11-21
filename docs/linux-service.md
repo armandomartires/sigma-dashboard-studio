@@ -84,3 +84,7 @@ access from every imported directory and file, including bundles built on
 Windows. Interpreter symlinks retain their targets; normalization does not
 change the system Python. Runtime directories and executables use 0755 and
 non-executable files use 0644. Mutable service data remains separate.
+
+Explicit administrator-run package upgrade, failure rollback and recovery use
+the [local update transaction](local-package-updates.md). Keep other writers
+quiesced and retain the printed transaction identifier for recovery.

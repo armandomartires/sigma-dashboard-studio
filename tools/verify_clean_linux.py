@@ -58,6 +58,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--input', type=Path, required=True)
     parser.add_argument('--output', type=Path, required=True)
+    parser.add_argument('--upgrade-bundle', type=Path)
     args = parser.parse_args()
     if args.output.exists():
         parser.error('Use a new result path.')
@@ -84,7 +85,7 @@ def main():
         report.update(nonce=record['nonce'], os=platform.platform(), python=platform.python_version())
         report['checks']['fresh_guest_no_installation_or_account'] = True
         # Standard-library-only bootstrap: the target system Python has no app dependencies.
-        sys.path.insert(0, str(args.input / 'bundle'))
+        sys.path.insert(0, str(args.upgrade_bundle or args.input / 'bundle'))
         from ax206_dashboard.release import check
         release = check(args.input / 'bundle')
         if release['kind'] != 'linux-source' or release['source_dirty']:
@@ -141,6 +142,15 @@ def main():
 
         command('systemctl', 'enable', '--now', 'ax206-dashboard')
         report['checks']['engine_start'] = observe('engine')
+        if args.upgrade_bundle is not None:
+            from ax206_dashboard.linux_update import LinuxUpdate
+            from package_update_probe import exercise
+            policy = UNIT.read_bytes(), field('UnitFileState')
+            report['checks']['package_transactions'] = exercise(LinuxUpdate(), args.upgrade_bundle,
+                lambda: observe('engine'), wheelhouse=args.input / 'wheels')
+            if policy != (UNIT.read_bytes(), field('UnitFileState')):
+                raise ValueError('Package transactions changed the original systemd policy.')
+            report['checks']['systemd_policy_preserved'] = True
         identity = (DATA / 'state/agent-identity.json').read_bytes()
         command('systemctl', 'restart', 'ax206-dashboard')
         report['checks']['engine_restart'] = observe('engine')

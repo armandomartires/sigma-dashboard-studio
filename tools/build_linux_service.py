@@ -17,7 +17,8 @@ def build(output):
                     ignore=shutil.ignore_patterns('__pycache__', '*.pyc'))
     shutil.copytree(source / 'packaging/linux', output / 'systemd')
     shutil.copyfile(source / 'tools/install_linux_service.py', output / 'install.py')
-    for name in ('linux-service.md', 'paired-agents.md', 'release-verification.md', 'service-upgrade-verification.md'):
+    shutil.copyfile(source / 'tools/upgrade_linux_service.py', output / 'upgrade.py')
+    for name in ('linux-service.md', 'paired-agents.md', 'release-verification.md', 'service-upgrade-verification.md', 'local-package-updates.md'):
         shutil.copyfile(source / 'docs' / name, output / name)
     record(output, source, 'linux-source')
 
