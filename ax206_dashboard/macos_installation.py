@@ -126,7 +126,8 @@ def _release(layout, bundle):
     directory.parent.chmod(0o755)
     command(sys.executable, '-m', 'venv', directory / 'venv')
     python = directory / 'venv/bin/python'
-    command(python, '-m', 'pip', 'install', 'Pillow>=12.0', 'pyusb', 'libusb-package')
+    from ax206_dashboard.runtime_requirements import REQUIREMENTS
+    command(python, '-m', 'pip', 'install', *REQUIREMENTS)
     site = Path(command(python, '-c', 'import sysconfig; print(sysconfig.get_path("purelib"))').strip())
     if not site.is_relative_to(directory) or not site.is_dir():
         raise ValueError('The runtime did not report its private package directory.')

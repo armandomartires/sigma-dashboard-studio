@@ -77,7 +77,8 @@ class Assignments:
         return self.view()
 
     def _validate(self, state):
-        if not isinstance(state, dict) or state.get('version') != 1 or type(state.get('revision')) is not int:
+        if (not isinstance(state, dict) or type(state.get('version')) is not int
+                or state['version'] != 1 or type(state.get('revision')) is not int):
             raise ValueError('Unsupported engine assignment file.')
         if state.get('agent_id') != self.agent_id:
             raise ValueError('Saved assignments belong to a different installation.')

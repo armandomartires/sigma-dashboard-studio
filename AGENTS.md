@@ -65,6 +65,14 @@ Linux packaging supports engine-only, paired-agent and combined roles under a de
 
 The macOS source package candidate supports the same roles through a system LaunchDaemon and dedicated non-login account. Root-owned versioned runtimes/configuration and supervisor-log paths are separate from private service data. Updates retain old releases/data and attempt rollback on failure; uninstall retains data and account. Stable host/output locks fence concurrent owners. Mach/sysctl and root-volume metric readers retain unavailable states for unsupported sensors. Portable checks pass, but no Mac was available: native launchd/account/ACL behavior, boot, pairing, update/rollback, live metrics and AX206 access are unqualified. Mac-only evidence tooling refuses other OSes and requires a changed kernel boot-session UUID before recording a new boot. See docs/macos-service.md.
 
+S006 release candidates include exact headless dependency versions and a
+release.json provenance/file inventory. Offline service backups preserve private
+config/state/library data and restore only to a new same-OS staging tree; they
+never start or register a service. Four-build TLS, schema upgrade and rollback
+checks pass on Windows and WSL. This does not qualify native macOS, independent
+Linux cold boot/direct USB, or candidate native service replacement. The installed
+S005 Windows service remains the output owner. See docs/release-verification.md.
+
 ## Environment
 
 The only tier is this workstation. Secrets live in a local `.env` (`secrets.conf`).

@@ -1,0 +1,273 @@
+{
+  "format": "ax206-s006-qualification-summary",
+  "version": 1,
+  "date": "2026-11-21",
+  "candidate_status": "not a qualified cross-platform release",
+  "candidate_app_inventory_sha256": "ee793c088b84c15ceccc389d866110efbf4dda417b632bd6017eebd3c727dcda",
+  "hosts": [
+    {
+      "system": "Windows 11 10.0.26300 AMD64",
+      "python": "3.14.3",
+      "wire": [
+        {
+          "engine": "10bb9032e7a353fba78f346e40838135a287f1ca",
+          "agent": "10bb9032e7a353fba78f346e40838135a287f1ca",
+          "result": "passed"
+        },
+        {
+          "engine": "10bb9032e7a353fba78f346e40838135a287f1ca",
+          "agent": "c0629ad778d1e4952a1b870182834db76ab6ffdd",
+          "result": "passed"
+        },
+        {
+          "engine": "10bb9032e7a353fba78f346e40838135a287f1ca",
+          "agent": "2ad3c51f4a24299f48e95eb68dbd97ef06fb0cd6",
+          "result": "passed"
+        },
+        {
+          "engine": "10bb9032e7a353fba78f346e40838135a287f1ca",
+          "agent": "working-candidate",
+          "result": "passed"
+        },
+        {
+          "engine": "c0629ad778d1e4952a1b870182834db76ab6ffdd",
+          "agent": "10bb9032e7a353fba78f346e40838135a287f1ca",
+          "result": "passed"
+        },
+        {
+          "engine": "c0629ad778d1e4952a1b870182834db76ab6ffdd",
+          "agent": "c0629ad778d1e4952a1b870182834db76ab6ffdd",
+          "result": "passed"
+        },
+        {
+          "engine": "c0629ad778d1e4952a1b870182834db76ab6ffdd",
+          "agent": "2ad3c51f4a24299f48e95eb68dbd97ef06fb0cd6",
+          "result": "passed"
+        },
+        {
+          "engine": "c0629ad778d1e4952a1b870182834db76ab6ffdd",
+          "agent": "working-candidate",
+          "result": "passed"
+        },
+        {
+          "engine": "2ad3c51f4a24299f48e95eb68dbd97ef06fb0cd6",
+          "agent": "10bb9032e7a353fba78f346e40838135a287f1ca",
+          "result": "passed"
+        },
+        {
+          "engine": "2ad3c51f4a24299f48e95eb68dbd97ef06fb0cd6",
+          "agent": "c0629ad778d1e4952a1b870182834db76ab6ffdd",
+          "result": "passed"
+        },
+        {
+          "engine": "2ad3c51f4a24299f48e95eb68dbd97ef06fb0cd6",
+          "agent": "2ad3c51f4a24299f48e95eb68dbd97ef06fb0cd6",
+          "result": "passed"
+        },
+        {
+          "engine": "2ad3c51f4a24299f48e95eb68dbd97ef06fb0cd6",
+          "agent": "working-candidate",
+          "result": "passed"
+        },
+        {
+          "engine": "working-candidate",
+          "agent": "10bb9032e7a353fba78f346e40838135a287f1ca",
+          "result": "passed"
+        },
+        {
+          "engine": "working-candidate",
+          "agent": "c0629ad778d1e4952a1b870182834db76ab6ffdd",
+          "result": "passed"
+        },
+        {
+          "engine": "working-candidate",
+          "agent": "2ad3c51f4a24299f48e95eb68dbd97ef06fb0cd6",
+          "result": "passed"
+        },
+        {
+          "engine": "working-candidate",
+          "agent": "working-candidate",
+          "result": "passed"
+        }
+      ],
+      "data": [
+        {
+          "build": "10bb9032e7a353fba78f346e40838135a287f1ca",
+          "legacy_read": "passed"
+        },
+        {
+          "build": "c0629ad778d1e4952a1b870182834db76ab6ffdd",
+          "legacy_read": "passed"
+        },
+        {
+          "build": "2ad3c51f4a24299f48e95eb68dbd97ef06fb0cd6",
+          "legacy_read": "passed"
+        },
+        {
+          "build": "working-candidate",
+          "legacy_read": "passed"
+        },
+        {
+          "build": "10bb9032e7a353fba78f346e40838135a287f1ca",
+          "rollback_read": "passed"
+        },
+        {
+          "build": "c0629ad778d1e4952a1b870182834db76ab6ffdd",
+          "rollback_read": "passed"
+        },
+        {
+          "build": "2ad3c51f4a24299f48e95eb68dbd97ef06fb0cd6",
+          "rollback_read": "passed"
+        },
+        {
+          "build": "working-candidate",
+          "rollback_read": "passed"
+        }
+      ]
+    },
+    {
+      "system": "AlmaLinux 10 x86_64 WSL2 kernel 6.18.58.1",
+      "python": "3.12.15",
+      "wire": [
+        {
+          "engine": "10bb9032e7a353fba78f346e40838135a287f1ca",
+          "agent": "10bb9032e7a353fba78f346e40838135a287f1ca",
+          "result": "passed"
+        },
+        {
+          "engine": "10bb9032e7a353fba78f346e40838135a287f1ca",
+          "agent": "c0629ad778d1e4952a1b870182834db76ab6ffdd",
+          "result": "passed"
+        },
+        {
+          "engine": "10bb9032e7a353fba78f346e40838135a287f1ca",
+          "agent": "2ad3c51f4a24299f48e95eb68dbd97ef06fb0cd6",
+          "result": "passed"
+        },
+        {
+          "engine": "10bb9032e7a353fba78f346e40838135a287f1ca",
+          "agent": "working-candidate",
+          "result": "passed"
+        },
+        {
+          "engine": "c0629ad778d1e4952a1b870182834db76ab6ffdd",
+          "agent": "10bb9032e7a353fba78f346e40838135a287f1ca",
+          "result": "passed"
+        },
+        {
+          "engine": "c0629ad778d1e4952a1b870182834db76ab6ffdd",
+          "agent": "c0629ad778d1e4952a1b870182834db76ab6ffdd",
+          "result": "passed"
+        },
+        {
+          "engine": "c0629ad778d1e4952a1b870182834db76ab6ffdd",
+          "agent": "2ad3c51f4a24299f48e95eb68dbd97ef06fb0cd6",
+          "result": "passed"
+        },
+        {
+          "engine": "c0629ad778d1e4952a1b870182834db76ab6ffdd",
+          "agent": "working-candidate",
+          "result": "passed"
+        },
+        {
+          "engine": "2ad3c51f4a24299f48e95eb68dbd97ef06fb0cd6",
+          "agent": "10bb9032e7a353fba78f346e40838135a287f1ca",
+          "result": "passed"
+        },
+        {
+          "engine": "2ad3c51f4a24299f48e95eb68dbd97ef06fb0cd6",
+          "agent": "c0629ad778d1e4952a1b870182834db76ab6ffdd",
+          "result": "passed"
+        },
+        {
+          "engine": "2ad3c51f4a24299f48e95eb68dbd97ef06fb0cd6",
+          "agent": "2ad3c51f4a24299f48e95eb68dbd97ef06fb0cd6",
+          "result": "passed"
+        },
+        {
+          "engine": "2ad3c51f4a24299f48e95eb68dbd97ef06fb0cd6",
+          "agent": "working-candidate",
+          "result": "passed"
+        },
+        {
+          "engine": "working-candidate",
+          "agent": "10bb9032e7a353fba78f346e40838135a287f1ca",
+          "result": "passed"
+        },
+        {
+          "engine": "working-candidate",
+          "agent": "c0629ad778d1e4952a1b870182834db76ab6ffdd",
+          "result": "passed"
+        },
+        {
+          "engine": "working-candidate",
+          "agent": "2ad3c51f4a24299f48e95eb68dbd97ef06fb0cd6",
+          "result": "passed"
+        },
+        {
+          "engine": "working-candidate",
+          "agent": "working-candidate",
+          "result": "passed"
+        }
+      ],
+      "data": [
+        {
+          "build": "10bb9032e7a353fba78f346e40838135a287f1ca",
+          "legacy_read": "passed"
+        },
+        {
+          "build": "c0629ad778d1e4952a1b870182834db76ab6ffdd",
+          "legacy_read": "passed"
+        },
+        {
+          "build": "2ad3c51f4a24299f48e95eb68dbd97ef06fb0cd6",
+          "legacy_read": "passed"
+        },
+        {
+          "build": "working-candidate",
+          "legacy_read": "passed"
+        },
+        {
+          "build": "10bb9032e7a353fba78f346e40838135a287f1ca",
+          "rollback_read": "passed"
+        },
+        {
+          "build": "c0629ad778d1e4952a1b870182834db76ab6ffdd",
+          "rollback_read": "passed"
+        },
+        {
+          "build": "2ad3c51f4a24299f48e95eb68dbd97ef06fb0cd6",
+          "rollback_read": "passed"
+        },
+        {
+          "build": "working-candidate",
+          "rollback_read": "passed"
+        }
+      ]
+    }
+  ],
+  "regression": {
+    "windows_passed": 632,
+    "windows_skipped": 4,
+    "execution": "full suite split by module; Tk/engine affected modules rechecked separately",
+    "linux_targeted_unique_passed": 64,
+    "schema_mutation_failures": 2,
+    "restored_schema_passed": 4
+  },
+  "candidate_builds": [
+    "windows-runtime",
+    "linux-source",
+    "macos-source"
+  ],
+  "fresh_runtime_smoke": {
+    "windows": "passed",
+    "linux_wsl": "passed",
+    "macos": "unqualified"
+  },
+  "open_gates": [
+    "native macOS install/boot/lifecycle/metrics/USB",
+    "independent Linux cold boot and direct USB",
+    "candidate native service replacement/rollback on supported platforms",
+    "signing and distribution decision"
+  ]
+}

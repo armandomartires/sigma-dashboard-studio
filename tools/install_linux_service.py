@@ -40,7 +40,8 @@ def install(bundle, role, agent_output=False):
     RUNTIME.mkdir(mode=0o755)
     command(sys.executable, '-m', 'venv', str(RUNTIME / 'venv'))
     python = RUNTIME / 'venv/bin/python'
-    command(str(python), '-m', 'pip', 'install', 'Pillow>=12.0', 'pyusb', 'libusb-package')
+    from ax206_dashboard.runtime_requirements import REQUIREMENTS
+    command(str(python), '-m', 'pip', 'install', *REQUIREMENTS)
     site = subprocess.check_output([str(python), '-c', 'import sysconfig; print(sysconfig.get_path("purelib"))'], text=True).strip()
     shutil.copytree(bundle / 'ax206_dashboard', Path(site) / 'ax206_dashboard')
     DATA.mkdir(mode=0o750)

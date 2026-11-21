@@ -152,31 +152,37 @@ def stage_import(output, destination, *, installation=None, library=None, verify
             for item in original_library.glob(pattern):
                 _copy(original_library, item, staged_library / item.relative_to(original_library))
 
-    agent_id = local_agent_id(state)
-    panels, plugins = load_service_data(state, staged_library)
+    local_agent_id(state)
+    panels, _ = load_service_data(state, staged_library)
     accepted_keys = {row['key'] for row in panels.values()}
     if set(verify_keys) - accepted_keys or len(verify_keys) != len(set(verify_keys)):
         raise ValueError('Verification keys must be distinct saved panel keys.')
-    canvas, widgets = CanvasLibrary(staged_library), WidgetLibrary(staged_library)
-    canvas.entries()
-    widgets.entries()
-    if canvas.errors or widgets.errors:
-        raise ValueError('; '.join(canvas.errors + widgets.errors))
-    manifest_ids = {path.parent.name for path in (staged_library / 'plugins').glob('*/plugin.json')}
-    installed_ids = {view.plugin.id for view in plugins.views()} - {plugin.id for plugin in bundled_plugins()}
-    if manifest_ids != installed_ids:
-        raise ValueError('One or more installed plugins failed validation.')
-    WidgetDefaults(staged_library).load()
-    session = SessionStore(staged_library)
-    session.load()
-    assignment_file = session.path.with_name('assignments.json')
-    if assignment_file.exists():
-        Assignments(None, agent_id)._validate(read_json(assignment_file))
+    validate_library(state, staged_library)
     write_json(output / 'config' / 'service.json', {
         'version': 1, 'state_directory': str(destination / 'state'),
         'library_directory': str(destination / 'library'), 'log_directory': str(destination / 'logs'),
         'restore_assignments': restore, 'verify_panel_keys': list(verify_keys),
     })
+
+
+def validate_library(state, library):
+    agent_id = local_agent_id(state)
+    _, plugins = load_service_data(state, library)
+    canvas, widgets = CanvasLibrary(library), WidgetLibrary(library)
+    canvas.entries()
+    widgets.entries()
+    if canvas.errors or widgets.errors:
+        raise ValueError('; '.join(canvas.errors + widgets.errors))
+    manifest_ids = {path.parent.name for path in (library / 'plugins').glob('*/plugin.json')}
+    installed_ids = {view.plugin.id for view in plugins.views()} - {plugin.id for plugin in bundled_plugins()}
+    if manifest_ids != installed_ids:
+        raise ValueError('One or more installed plugins failed validation.')
+    WidgetDefaults(library).load()
+    session = SessionStore(library)
+    session.load()
+    assignment_file = session.path.with_name('assignments.json')
+    if assignment_file.exists():
+        Assignments(None, agent_id)._validate(read_json(assignment_file))
 
 
 def main():

@@ -14,7 +14,8 @@ TEMPLATES = Path(__file__).with_name('templates')
 
 
 def canvas_document(raw):
-    if not isinstance(raw, dict) or raw.get('format') != 'ax206-canvas' or raw.get('version') != 1:
+    if (not isinstance(raw, dict) or raw.get('format') != 'ax206-canvas'
+            or type(raw.get('version')) is not int or raw['version'] != 1):
         raise ValueError('Unsupported canvas file.')
     name = raw.get('name')
     if not isinstance(name, str) or not name.strip() or len(name) > 120:
