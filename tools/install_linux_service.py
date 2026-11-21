@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import pwd
 import shutil
+import stat
 import subprocess
 import sys
 
@@ -21,6 +22,19 @@ TMPFILES = Path('/etc/tmpfiles.d/ax206-dashboard.conf')
 
 def command(*args):
     subprocess.run(args, check=True)
+
+
+def protect_runtime(root):
+    """Normalize imported modes without following virtualenv interpreter links."""
+    if root.is_symlink() or not root.is_dir():
+        raise ValueError('The runtime must be a real directory.')
+    for path in (root, *root.rglob('*')):
+        mode = path.lstat().st_mode
+        if not (stat.S_ISDIR(mode) or stat.S_ISREG(mode) or stat.S_ISLNK(mode)):
+            raise ValueError('The runtime contains an unsupported special file.')
+        os.chown(path, 0, 0, follow_symlinks=False)
+        if not stat.S_ISLNK(mode):
+            path.chmod(0o755 if stat.S_ISDIR(mode) or mode & 0o111 else 0o644)
 
 
 def install(bundle, role, agent_output=False):
@@ -44,11 +58,14 @@ def install(bundle, role, agent_output=False):
     command(str(python), '-m', 'pip', 'install', *REQUIREMENTS)
     site = subprocess.check_output([str(python), '-c', 'import sysconfig; print(sysconfig.get_path("purelib"))'], text=True).strip()
     shutil.copytree(bundle / 'ax206_dashboard', Path(site) / 'ax206_dashboard')
+    protect_runtime(RUNTIME)
     DATA.mkdir(mode=0o750)
+    DATA.chmod(0o750)
     os.chown(DATA, 0, group.gr_gid)
     for name in ('config', 'state', 'library', 'logs', 'discovery'):
         directory = DATA / name
         directory.mkdir(mode=0o750)
+        directory.chmod(0o750)
         os.chown(directory, 0 if name == 'config' else account.pw_uid, group.gr_gid)
     config = {'version': 1, 'role': role, 'agent_output': agent_output,
               'state_directory': str(DATA / 'state'), 'library_directory': str(DATA / 'library'),
