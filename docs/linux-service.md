@@ -76,3 +76,15 @@ Revoke paired credentials at their engine before disposing of retained data.
 WSL startup tests establish systemd behavior when the distro starts, not host
 power-on or physical Linux USB support. Physical Linux AX206 and a separate
 Linux computer must be qualified separately before claiming those capabilities.
+
+## Runtime permissions
+
+The installer makes the private runtime root-owned and removes group/other write
+access from every imported directory and file, including bundles built on
+Windows. Interpreter symlinks retain their targets; normalization does not
+change the system Python. Runtime directories and executables use 0755 and
+non-executable files use 0644. Mutable service data remains separate.
+
+Explicit administrator-run package upgrade, failure rollback and recovery use
+the [local update transaction](local-package-updates.md). Keep other writers
+quiesced and retain the printed transaction identifier for recovery.

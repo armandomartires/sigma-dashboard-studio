@@ -37,9 +37,9 @@ survived rollback reads. There is no new runnable data schema in T003.
 
 | Host | Engine / agent / combined | Metrics | Output driver | Install and upgrade evidence |
 |---|---|---|---|---|
-| This Windows workstation, x64 | Installed S005 LocalService engine/combined and paired WSL agent previously qualified; T003 isolated processes pass | Native CPU, RAM, uptime, drives and network; optional hardware-provider values require its supported sensors | Two physical AX206s qualified; initial wire checks use fake sinks, while the native follow-up verified candidate SCM writes on both panels and restored S005 | Candidate private runtime built and checked, fresh staging and data upgrade/restore/rollback pass. SCM runtime handover/restart/rollback and rejected-start recovery passed with both AX206s; the original service was restored. Clean candidate installer and candidate cold boot remain pending |
-| AlmaLinux 10 WSL2, x64 | T001 systemd engine/agent/combined lifecycle qualified in WSL; T003 isolated processes pass | Native Linux CPU, memory, uptime and root-volume inventory; optional values depend on exposed sysfs | Linux engine to both Windows AX206s previously qualified. Direct Linux AX206 USB **unqualified** | Fresh pinned venv, candidate package/data checks and upgrade/restore/rollback pass. Isolated WSL systemd runtime handover/restart/rollback and rejected-start recovery passed with fixture assignments. Clean-host installer, independent Linux boot and direct USB remain pending |
-| macOS Intel / Apple Silicon | Source candidate for launchd engine/agent/combined; **native unqualified** | CPU, memory, uptime and root-volume readers tested with fixtures only. GPU/VRAM, temperatures, fans and native network inventory unavailable | AX206 implementation packaged; native permissions, transfers, detach/replug **unqualified** | Source bundle/plist and rollback fixtures pass; native install, update, rollback, uninstall, boot and real counters all pending |
+| This Windows workstation, x64 | Installed S005 LocalService engine/combined and paired WSL agent previously qualified; T003 isolated processes pass | Native CPU, RAM, uptime, drives and network; optional hardware-provider values require its supported sensors | Two physical AX206s qualified; native SCM runtime handover verified candidate writes on both panels and restored S005 | Fresh Windows 11 build 26100 Sandbox install/restart/retained reinstall and actual local package upgrade/explicit rollback/failed-start recovery passed. Registration, previous runtime and private bytes preserved. Candidate boot task is prepared but disabled; coordinated physical power cycle remains pending |
+| AlmaLinux 10 WSL2, x64 | systemd engine/agent/combined lifecycle; package update also passes combined and paired telemetry/output agents, each with fresh TLS numeric samples | Native Linux CPU, memory, uptime and root-volume inventory; optional values depend on exposed sysfs | Linux engine to both Windows AX206s previously qualified. Direct Linux AX206 USB **unqualified** | Fresh AlmaLinux 10.3 nspawn installer and actual package upgrade/rollback/failed-start recovery passed. Stopped/disabled operator CLI also passed. Shared WSL kernel, no USB; independent physical cold boot/direct USB remain pending |
+| macOS Intel / Apple Silicon — **on user hold** | Source candidate for launchd engine/agent/combined; **native unqualified** | CPU, memory, uptime and root-volume readers tested with fixtures only. GPU/VRAM, temperatures, fans and native network inventory unavailable | AX206 implementation packaged; native permissions, transfers, detach/replug **unqualified** | Retain source bundle/plist and rollback fixtures; native checks are deferred by explicit user request and are not claimed as completed |
 
 Unavailable metrics stay unavailable rather than borrowing another host's value.
 Remote sources publish `fresh`, `unavailable` or `stale`, with absent numbers and
@@ -132,9 +132,24 @@ Actual Windows SCM and WSL systemd runtime upgrade, restart, rollback and
 rejected-start recovery subsequently passed; see
 [native supervisor verification](service-upgrade-verification.md). The original
 Windows service and assignments were restored. This closes runtime handover on
-these hosts, separately from clean candidate installer/re-registration testing.
+these hosts. Subsequent [disposable clean-installer verification](clean-install-verification.md)
+passed in Windows Sandbox and a fresh AlmaLinux 10.3 nspawn userspace under WSL2.
+The latter exposed and fixed writable application modes imported from Windows.
+It does not establish physical Linux boot or USB support. Windows retained-data
+reinstall passed; the Linux fresh installer correctly refuses retained data.
 
-Release promotion remains gated on native macOS acceptance, independent Linux
-boot/direct USB, clean candidate installer/platform/architecture coverage and a
-signing/distribution decision. Passing the available supervisor and portable
-checks does not close those gates.
+Explicit [local installer transactions](local-package-updates.md) subsequently
+passed on Windows and Linux, including automatic runtime/private-data recovery
+after rejected startup. Linux combined and paired agent roles publish fresh TLS
+samples after upgrade and rollback; disabled/stopped policy also passed through
+the operator CLI. See [transaction evidence](../.ai/reviews/S006-package-transactions.md).
+
+macOS is on hold and outside the active Windows/Linux qualification. Candidate
+Windows boot is [prepared but disabled](windows-boot-verification.md), awaiting a
+coordinated full shutdown/power-on; independent Linux boot/direct USB still needs
+a physical host and panel. The user confirmed no physical Linux host is available;
+those checks are blocked on hardware. Internal unsigned evaluation archives have verified
+package inventories and SHA-256 checksums. No signing identity/feed/public release
+is configured; the current distribution mode remains internal evaluation while
+public signing requirements are pending. Other architectures/OS versions and
+public production promotion remain unqualified.

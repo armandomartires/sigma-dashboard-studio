@@ -1,0 +1,326 @@
+{
+  "task": "S006.T003",
+  "date": "2026-11-21",
+  "qualification": "internal Windows/Linux candidate; physical boot/USB gates pending; macOS on hold",
+  "windows_sandbox": {
+    "result": "passed",
+    "environment": "Windows Sandbox",
+    "started_utc": "2026-11-21T16:35:35.577335+00:00",
+    "checks": {
+      "fresh_host": true,
+      "install_registered_manual": true,
+      "duplicate_install_refused": true,
+      "first_start": {
+        "local_service": true,
+        "service_sid_enabled": true,
+        "zero_panels": true,
+        "draft_preserved": true,
+        "browser": "listening",
+        "pid": 4112
+      },
+      "package_transactions": {
+        "candidate_commit": "d56bccb996a62d8ed8eaeee47f028b84567964d1",
+        "upgrade": {
+          "local_service": true,
+          "service_sid_enabled": true,
+          "zero_panels": true,
+          "draft_preserved": true,
+          "browser": "listening",
+          "pid": 1276
+        },
+        "explicit_rollback": {
+          "local_service": true,
+          "service_sid_enabled": true,
+          "zero_panels": true,
+          "draft_preserved": true,
+          "browser": "listening",
+          "pid": 1308
+        },
+        "failed_start_automatic_recovery": {
+          "local_service": true,
+          "service_sid_enabled": true,
+          "zero_panels": true,
+          "draft_preserved": true,
+          "browser": "listening",
+          "pid": 1548
+        },
+        "previous_runtime_and_private_bytes_preserved": true
+      },
+      "scm_policy_preserved": true,
+      "second_start": {
+        "local_service": true,
+        "service_sid_enabled": true,
+        "zero_panels": true,
+        "draft_preserved": true,
+        "browser": "listening",
+        "pid": 1356
+      },
+      "retained_data_uninstall": true,
+      "retained_data_reinstall": {
+        "local_service": true,
+        "service_sid_enabled": true,
+        "zero_panels": true,
+        "draft_preserved": true,
+        "browser": "listening",
+        "pid": 4640
+      },
+      "final_registration_removed": true,
+      "retained_private_bytes": true
+    },
+    "nonce": "f0c351cd-2d21-4d76-978a-0e61c1c3b140",
+    "os": "Windows-11-10.0.26100-SP0",
+    "python": "3.14.3",
+    "candidate_commit": "5a7a6099dfb322eba87ec1742c183b83a3cf97ee"
+  },
+  "linux_engine": {
+    "result": "passed",
+    "environment": "AlmaLinux systemd-nspawn under WSL2",
+    "started_utc": "2026-11-21T16:35:08.629562+00:00",
+    "checks": {
+      "fresh_guest_no_installation_or_account": true,
+      "installed_paths_and_scoped_rule": true,
+      "duplicate_install_refused": true,
+      "engine_start": {
+        "pid": 191,
+        "uid": 998,
+        "role": "engine",
+        "browser": "listening",
+        "zero_panels": true
+      },
+      "package_transactions": {
+        "candidate_commit": "d56bccb996a62d8ed8eaeee47f028b84567964d1",
+        "upgrade": {
+          "pid": 229,
+          "uid": 998,
+          "role": "engine",
+          "browser": "listening",
+          "zero_panels": true
+        },
+        "explicit_rollback": {
+          "pid": 253,
+          "uid": 998,
+          "role": "engine",
+          "browser": "listening",
+          "zero_panels": true
+        },
+        "failed_start_automatic_recovery": {
+          "pid": 300,
+          "uid": 998,
+          "role": "engine",
+          "browser": "listening",
+          "zero_panels": true
+        },
+        "previous_runtime_and_private_bytes_preserved": true
+      },
+      "systemd_policy_preserved": true,
+      "engine_restart": {
+        "pid": 318,
+        "uid": 998,
+        "role": "engine",
+        "browser": "listening",
+        "zero_panels": true
+      },
+      "combined_start": {
+        "pid": 333,
+        "uid": 998,
+        "role": "combined",
+        "browser": "listening",
+        "zero_panels": true
+      },
+      "output_lock_exclusive_and_released": true,
+      "unpaired_agent_refusal_and_engine_recovery": {
+        "pid": 360,
+        "uid": 998,
+        "role": "engine",
+        "browser": "listening",
+        "zero_panels": true
+      },
+      "retained_data_and_runtime_uninstall": true,
+      "retained_data_overwrite_refused": true
+    },
+    "nonce": "1e87e63a-1218-4d54-8906-87141afbc35f",
+    "os": "Linux-6.18.58.1-microsoft-standard-WSL2-x86_64-with-glibc2.39",
+    "python": "3.12.16",
+    "candidate_commit": "16267b1cba4569b28ed1ef239f685b6f1277c813"
+  },
+  "linux_roles": {
+    "result": "passed",
+    "environment": "retained marked nspawn guest under WSL2",
+    "roles": {
+      "combined": {
+        "candidate_commit": "d0d903335efa74628585767990ec8e0b0b46cdcc",
+        "upgrade": {
+          "role": "combined",
+          "pid": 281,
+          "unprivileged": true
+        },
+        "explicit_rollback": {
+          "role": "combined",
+          "pid": 307,
+          "unprivileged": true
+        },
+        "failed_start_automatic_recovery": {
+          "role": "combined",
+          "pid": 358,
+          "unprivileged": true
+        },
+        "previous_runtime_and_private_bytes_preserved": true
+      },
+      "agent-telemetry": {
+        "candidate_commit": "d0d903335efa74628585767990ec8e0b0b46cdcc",
+        "upgrade": {
+          "role": "agent-telemetry",
+          "pid": 420,
+          "unprivileged": true,
+          "fresh_tls_telemetry_sources": 6
+        },
+        "explicit_rollback": {
+          "role": "agent-telemetry",
+          "pid": 444,
+          "unprivileged": true,
+          "fresh_tls_telemetry_sources": 6
+        },
+        "failed_start_automatic_recovery": {
+          "role": "agent-telemetry",
+          "pid": 493,
+          "unprivileged": true,
+          "fresh_tls_telemetry_sources": 6
+        },
+        "previous_runtime_and_private_bytes_preserved": true
+      },
+      "agent-output": {
+        "candidate_commit": "d0d903335efa74628585767990ec8e0b0b46cdcc",
+        "upgrade": {
+          "role": "agent-output",
+          "pid": 552,
+          "unprivileged": true,
+          "fresh_tls_telemetry_sources": 6
+        },
+        "explicit_rollback": {
+          "role": "agent-output",
+          "pid": 578,
+          "unprivileged": true,
+          "fresh_tls_telemetry_sources": 6
+        },
+        "failed_start_automatic_recovery": {
+          "role": "agent-output",
+          "pid": 629,
+          "unprivileged": true,
+          "fresh_tls_telemetry_sources": 6
+        },
+        "previous_runtime_and_private_bytes_preserved": true
+      }
+    },
+    "combined_baseline": {
+      "role": "combined",
+      "pid": 234,
+      "unprivileged": true
+    },
+    "agent-telemetry_baseline": {
+      "role": "agent-telemetry",
+      "pid": 383,
+      "unprivileged": true,
+      "fresh_tls_telemetry_sources": 6
+    },
+    "agent-output_baseline": {
+      "role": "agent-output",
+      "pid": 513,
+      "unprivileged": true,
+      "fresh_tls_telemetry_sources": 6
+    },
+    "physical_usb": "not exposed; no direct USB qualification"
+  },
+  "linux_stopped_operator_cli": {
+    "result": "passed",
+    "operator_cli_upgrade_and_rollback": true,
+    "initial_and_final_stopped_disabled": true,
+    "previous_runtime_and_private_bytes_preserved": true
+  },
+  "production_preservation": {
+    "result": "passed",
+    "checks": {
+      "s006-windows-upgrade-1": {
+        "registration_identical": true,
+        "config_state_library_identical": true
+      },
+      "s006-windows-upgrade-2": {
+        "registration_identical": true,
+        "config_state_library_identical": true
+      },
+      "final_original_writes": {
+        "port:2:8.1": 2,
+        "port:2:8.4": 2
+      },
+      "connected_agents": 1
+    }
+  },
+  "boot_preparation_recovery": {
+    "result": "passed",
+    "registration_identical": true,
+    "private_data_identical": true,
+    "writes": {
+      "port:2:8.1": 2,
+      "port:2:8.4": 2
+    }
+  },
+  "boot_ready": {
+    "qualifier_sha256": "4F48368AC54F44145AD6B4CAD1FDBA16890072B01948EF1C5B6134A158AB42C7",
+    "service_running_manual": true,
+    "helper_sha256": "E5476B5345A611D1780CBF394AACA5A9A652CAE1D921FA314EA78229E550FE7C",
+    "session_api_checked": true,
+    "task_disabled": true,
+    "phase": "prepared"
+  },
+  "boot_qualification": "not run; disabled task, no arming/shutdown/reboot",
+  "archive_artifacts": [
+    {
+      "filename": "dashboard-studio-0.1.0-d56bccb-windows-x64.zip",
+      "bytes": 35600748,
+      "sha256": "b346e69dcfdf03aa1e0329552b250137afc264eb9baf91e8a7ab95525f6f59e0",
+      "source_commit": "d56bccb996a62d8ed8eaeee47f028b84567964d1",
+      "kind": "windows-runtime",
+      "archive_inventory_verified": true
+    },
+    {
+      "filename": "dashboard-studio-0.1.0-d0d9033-linux-source.zip",
+      "bytes": 6888869,
+      "sha256": "9e97e98bb7959c421a6390a7e96cebc00be0e57d1199b0be8bc0ddb8bd3e1280",
+      "source_commit": "d0d903335efa74628585767990ec8e0b0b46cdcc",
+      "kind": "linux-source",
+      "archive_inventory_verified": true
+    }
+  ],
+  "runtime_comparison_scope": "Native probes hash ax206_dashboard application files and private config/state/library. The whole previous runtime is retained by rename. Candidate archive members are all hash-verified.",
+  "tests": {
+    "windows": {
+      "passed": 677,
+      "skipped": 8,
+      "collected_current_tree": 685,
+      "method": "Full-suite shards plus an entire Windows-service file rerun after one fixture atomic-replace access error; final six boot tests rerun after cleanup refinement."
+    },
+    "linux_focused": {
+      "passed": 112,
+      "skipped": 1
+    },
+    "mutations": {
+      "data_restoration_removed": "4 failures",
+      "boot_restoration_removed": "4 failures",
+      "inactive_unit_fix_reverted": "1 failure, 2 passes"
+    },
+    "restored_behavior": "all targeted regressions pass"
+  },
+  "cleanup": "all task guests powered off; outer Linux service inactive/disabled; original Windows service Running/Manual; one existing paired agent connected",
+  "pending": [
+    "coordinated Windows full shutdown/manual power-on and pre-sign-in verification",
+    "public signing/channel requirements (internal unsigned evaluation remains the interim mode)"
+  ],
+  "on_hold": [
+    "all native macOS qualification by explicit user request"
+  ],
+  "blocked_verification": [
+    "physical Linux cold boot/direct AX206 USB/replug: user confirmed no physical Linux host is available"
+  ],
+  "hardware_availability": {
+    "physical_linux_host": "unavailable, confirmed by user on 2026-11-21"
+  }
+}

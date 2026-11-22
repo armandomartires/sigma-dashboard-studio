@@ -23,6 +23,9 @@ def command(*args):
     subprocess.run(args, check=True)
 
 
+from ax206_dashboard.posix_permissions import protect_runtime
+
+
 def install(bundle, role, agent_output=False):
     for executable in ('useradd', 'systemctl', 'systemd-tmpfiles', 'udevadm'):
         if shutil.which(executable) is None:
@@ -44,11 +47,14 @@ def install(bundle, role, agent_output=False):
     command(str(python), '-m', 'pip', 'install', *REQUIREMENTS)
     site = subprocess.check_output([str(python), '-c', 'import sysconfig; print(sysconfig.get_path("purelib"))'], text=True).strip()
     shutil.copytree(bundle / 'ax206_dashboard', Path(site) / 'ax206_dashboard')
+    protect_runtime(RUNTIME)
     DATA.mkdir(mode=0o750)
+    DATA.chmod(0o750)
     os.chown(DATA, 0, group.gr_gid)
     for name in ('config', 'state', 'library', 'logs', 'discovery'):
         directory = DATA / name
         directory.mkdir(mode=0o750)
+        directory.chmod(0o750)
         os.chown(directory, 0 if name == 'config' else account.pw_uid, group.gr_gid)
     config = {'version': 1, 'role': role, 'agent_output': agent_output,
               'state_directory': str(DATA / 'state'), 'library_directory': str(DATA / 'library'),

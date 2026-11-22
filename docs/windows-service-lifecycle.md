@@ -1,5 +1,9 @@
 # Package and rehearse the Windows service
 
+For an existing installation, use [local package updates](local-package-updates.md)
+to retain the SCM registration and recover the previous runtime/private snapshot
+after failed promotion. Run management from the separate candidate package.
+
 This runbook implements the [Windows service contract](windows-service.md).
 The service runs the headless engine and the local AX206 adapter. Its
 [browser operator screen](browser-studio.md) uses the loopback interface.

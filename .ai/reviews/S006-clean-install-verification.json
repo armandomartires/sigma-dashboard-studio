@@ -1,0 +1,133 @@
+{
+  "date": "2026-11-21",
+  "task": "S006.T003",
+  "qualification": "partial; native hardware gates remain open",
+  "windows_sandbox": {
+    "result": "passed",
+    "environment": "Windows Sandbox",
+    "started_utc": "2026-11-21T14:53:00.041768+00:00",
+    "checks": {
+      "fresh_host": true,
+      "install_registered_manual": true,
+      "duplicate_install_refused": true,
+      "first_start": {
+        "local_service": true,
+        "service_sid_enabled": true,
+        "zero_panels": true,
+        "draft_preserved": true,
+        "browser": "listening",
+        "pid": 7148
+      },
+      "second_start": {
+        "local_service": true,
+        "service_sid_enabled": true,
+        "zero_panels": true,
+        "draft_preserved": true,
+        "browser": "listening",
+        "pid": 6624
+      },
+      "retained_data_uninstall": true,
+      "retained_data_reinstall": {
+        "local_service": true,
+        "service_sid_enabled": true,
+        "zero_panels": true,
+        "draft_preserved": true,
+        "browser": "listening",
+        "pid": 6724
+      },
+      "final_registration_removed": true,
+      "retained_private_bytes": true
+    },
+    "nonce": "d50e4d5e-787a-4beb-ae1a-a7756b3d5150",
+    "os": "Windows-11-10.0.26100-SP0",
+    "python": "3.14.3",
+    "candidate_commit": "5a7a6099dfb322eba87ec1742c183b83a3cf97ee"
+  },
+  "linux_fresh_userspace": {
+    "result": "passed",
+    "environment": "AlmaLinux systemd-nspawn under WSL2",
+    "started_utc": "2026-11-21T15:11:44.463321+00:00",
+    "checks": {
+      "fresh_guest_no_installation_or_account": true,
+      "installed_paths_and_scoped_rule": true,
+      "duplicate_install_refused": true,
+      "engine_start": {
+        "pid": 190,
+        "uid": 998,
+        "role": "engine",
+        "browser": "listening",
+        "zero_panels": true
+      },
+      "engine_restart": {
+        "pid": 204,
+        "uid": 998,
+        "role": "engine",
+        "browser": "listening",
+        "zero_panels": true
+      },
+      "combined_start": {
+        "pid": 219,
+        "uid": 998,
+        "role": "combined",
+        "browser": "listening",
+        "zero_panels": true
+      },
+      "output_lock_exclusive_and_released": true,
+      "unpaired_agent_refusal_and_engine_recovery": {
+        "pid": 246,
+        "uid": 998,
+        "role": "engine",
+        "browser": "listening",
+        "zero_panels": true
+      },
+      "retained_data_and_runtime_uninstall": true,
+      "retained_data_overwrite_refused": true
+    },
+    "nonce": "945d6699-f013-4d31-b700-e09b54362eda",
+    "os": "Linux-6.18.58.1-microsoft-standard-WSL2-x86_64-with-glibc2.39",
+    "python": "3.12.16",
+    "candidate_commit": "16267b1cba4569b28ed1ef239f685b6f1277c813"
+  },
+  "production_windows_preservation": {
+    "result": "passed",
+    "checks": {
+      "s006-windows-upgrade-1": {
+        "registration_identical": true,
+        "config_state_library_identical": true
+      },
+      "s006-windows-upgrade-2": {
+        "registration_identical": true,
+        "config_state_library_identical": true
+      },
+      "final_original_writes": {
+        "port:2:8.1": 2,
+        "port:2:8.4": 2
+      },
+      "connected_agents": 1
+    }
+  },
+  "retained_linux_runtime_hardening": {
+    "result": "passed",
+    "runtime_bytes_unchanged": true,
+    "data_bytes_unchanged": true,
+    "service_remains_inactive_disabled": true,
+    "application_mode_before": "0o777",
+    "application_mode_after": "0o755",
+    "runtime_root_owned_without_group_other_write": true
+  },
+  "task_guests": "shut down; machinectl reports no machines",
+  "regression": {
+    "windows_full": "654 passed, 5 skipped",
+    "linux_focused": "86 passed, 1 skipped",
+    "permission_mutation": "reverted normalization fails; restored passes",
+    "browser_session": "real HTTP 201 accepted; invalid access HTTP 401 refused"
+  },
+  "remaining": [
+    "native macOS lifecycle, metrics, pairing, USB and runtime upgrade/rollback",
+    "physical Linux cold boot, direct USB and replug",
+    "candidate Windows cold boot",
+    "automatic installer upgrade/rollback",
+    "additional platform/architecture coverage",
+    "signing/distribution decision"
+  ]
+}
