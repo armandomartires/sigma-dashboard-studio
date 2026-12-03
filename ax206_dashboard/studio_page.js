@@ -97,7 +97,7 @@ function buttons() {
     control.disabled = !connected || control.dataset.attached === "false";
     control.setAttribute("aria-disabled", control.disabled || busy);
   }
-  for (const picker of byId("panels").querySelectorAll("[data-overlay-design]")) {
+  for (const picker of byId("panels").querySelectorAll("[data-display-design]")) {
     picker.nextElementSibling.disabled = busy || !connected || !picker.value;
   }
 }
@@ -372,23 +372,27 @@ function overlaySettings(panel) {
   }
   if (legacyHelper) settings.append(text("small", "Update the Windows overlay helper to use edge positions and drawer controls.", "display-muted"));
   else if (panel.overlay.drawer_mode) settings.append(text("small", "Hover over the overlay to tuck it to an edge. Click the edge handle to reopen it.", "display-muted"));
-  const assignment = text("div", "", "overlay-assignment");
-  const picker = document.createElement("select");
-  picker.dataset.overlayDesign = "";
-  picker.setAttribute("aria-label", `Saved dashboard for ${panel.display_ref.device_key}`);
-  setOverlayDesigns(picker);
-  const assign = text("button", "Assign dashboard");
-  assign.type = "button";
-  assign.dataset.overlayAssign = "";
-  picker.addEventListener("change", buttons);
-  assign.addEventListener("click", () => command("push", panel, picker.value));
-  assignment.append(picker, assign);
-  settings.append(assignment);
   if (!panel.overlay.available) settings.append(text("small", "Changes apply when the overlay helper reconnects.", "display-muted"));
   return settings;
 }
 
-function setOverlayDesigns(picker) {
+function dashboardAssignment(panel) {
+  const assignment = text("div", "", "display-assignment");
+  const picker = document.createElement("select");
+  picker.dataset.displayDesign = "";
+  picker.setAttribute("aria-label", `Saved dashboard for ${panel.display_ref.device_key}`);
+  setDisplayDesigns(picker);
+  const assign = text("button", "Assign dashboard");
+  assign.type = "button";
+  assign.dataset.displayAssign = "";
+  assign.setAttribute("aria-label", `Assign dashboard to ${panel.display_ref.device_key}`);
+  picker.addEventListener("change", buttons);
+  assign.addEventListener("click", () => command("push", panel, picker.value));
+  assignment.append(picker, assign);
+  return assignment;
+}
+
+function setDisplayDesigns(picker) {
   setOptions(picker, [...design.options].slice(1).map(option => [option.value, option.textContent]), "Choose a saved dashboard");
 }
 
@@ -476,7 +480,7 @@ function createDisplayCard(panel, key, host) {
   });
   if (!panel.overlay) actions.append(identify);
   actions.append(remove);
-  node.append(header, state, frame, specs, settings);
+  node.append(header, state, frame, specs, settings, dashboardAssignment(panel));
   if (!panel.overlay) node.append(selection);
   node.append(error, actions, identifyStatus);
   return { node, screen, error, remove, identify, identifyStatus, flash, include };
@@ -577,9 +581,9 @@ function showStatus(next) {
   const focusedSetting = focused?.dataset.displaySetting;
   const focusedIdentify = focused?.dataset.identifyDisplay;
   const focusedInclude = focused?.dataset.includeMosaic;
-  const focusedOverlayAssignment = ["[data-overlay-design]", "[data-overlay-assign]"].find(selector => focused?.matches(selector));
+  const focusedAssignment = ["[data-display-design]", "[data-display-assign]"].find(selector => focused?.matches(selector));
   const focusedDisplay = focused?.dataset.removeDisplay || focusedIdentify || focusedInclude ||
-    ((focusedSetting || focusedOverlayAssignment) && focused.closest(".display-card")?.dataset.displayKey);
+    ((focusedSetting || focusedAssignment) && focused.closest(".display-card")?.dataset.displayKey);
   byId("display-count").textContent = panels.filter((panel) => panel.attached).length;
   byId("display-total").textContent = ` / ${panels.length}`;
   byId("display-bus").textContent = panels.length && panels.every((panel) => panel.display_ref.driver === "ax206")
@@ -599,10 +603,10 @@ function showStatus(next) {
     const signature = JSON.stringify([status.epoch, stablePanel, host]);
     let card = displayCards.get(key);
     if (card?.signature !== signature) {
-      const selectedDesign = card?.node.querySelector("[data-overlay-design]")?.value;
+      const selectedDesign = card?.node.querySelector("[data-display-design]")?.value;
       card?.node.remove();
       card = createDisplayCard(panel, key, host);
-      const picker = card.node.querySelector("[data-overlay-design]");
+      const picker = card.node.querySelector("[data-display-design]");
       if (picker && selectedDesign && [...picker.options].some(option => option.value === selectedDesign)) picker.value = selectedDesign;
       card.signature = signature;
       displayCards.set(key, card);
@@ -626,7 +630,7 @@ function showStatus(next) {
   if (!panels.length) inventory.append(text("li", "No saved displays.", "display-empty"));
   if (focusedDisplay && !inventory.contains(document.activeElement)) {
     const card = displayCards.get(focusedDisplay);
-    const replacement = focusedOverlayAssignment ? card?.node.querySelector(focusedOverlayAssignment)
+    const replacement = focusedAssignment ? card?.node.querySelector(focusedAssignment)
       : focusedSetting ? card?.node.querySelector(`[data-display-setting="${focusedSetting}"]`)
       : focusedIdentify ? card?.identify : focusedInclude ? card?.include : card?.remove;
     ((replacement && !replacement.disabled) ? replacement : byId("output-title")).focus({ preventScroll: true });
@@ -675,7 +679,7 @@ async function listDesigns() {
   const { designs } = await json("designs");
   const previous = design.value;
   setOptions(design, designs.map((entry) => [entry.id, entry.name]), "Choose a design");
-  for (const picker of byId("panels").querySelectorAll("[data-overlay-design]")) setOverlayDesigns(picker);
+  for (const picker of byId("panels").querySelectorAll("[data-display-design]")) setDisplayDesigns(picker);
   if (previous !== design.value) updatePreview();
   buttons();
 }
@@ -872,7 +876,7 @@ byId("screen-overlay-form").addEventListener("submit", async event => {
   const selected = byId("screen-overlay-monitor").value;
   if (selected && await command("add-screen-overlay", { display_ref: JSON.parse(selected) })) {
     overlayDialog.close();
-    displayCards.get(selected)?.node.querySelector("[data-overlay-design]")?.focus();
+    displayCards.get(selected)?.node.querySelector("[data-display-design]")?.focus();
   }
 });
 

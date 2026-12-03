@@ -344,11 +344,26 @@ async function checkScreenOverlay({ send, evaluate }) {
   const overlay = 'status.panels.find(panel => panel.overlay)';
   await waitFor("overlay card added", () => evaluate(`${overlay}?.overlay.enabled && !document.getElementById("screen-overlay-dialog").open`));
   await checkNoOverflow(evaluate, "overlay card", 320);
+  const firstPanel = 'status.panels.find(panel => panel.display_ref.device_key === "port:2:8.1")';
+  const previousRevision = await evaluate(`${firstPanel}.assignment_revision`);
+  assert.equal(await evaluate('document.querySelectorAll("[data-display-design]").length'), 3);
   await evaluate(`(() => {
-    const picker = document.querySelector("[data-overlay-design]");
+    const key = JSON.stringify(${firstPanel}.display_ref);
+    const card = [...document.querySelectorAll(".display-card")].find(node => node.dataset.displayKey === key);
+    const picker = card.querySelector("[data-display-design]");
     picker.selectedIndex = 1;
     picker.dispatchEvent(new Event("change"));
-    picker.nextElementSibling.click();
+    card.querySelector("[data-display-assign]").click();
+    return true;
+  })()`);
+  await waitFor("AX206 card assigned a saved design", () => evaluate(`${firstPanel}.assignment_revision > ${previousRevision} && !busy`));
+  await evaluate(`(() => {
+    const key = JSON.stringify(${overlay}.display_ref);
+    const card = [...document.querySelectorAll(".display-card")].find(node => node.dataset.displayKey === key);
+    const picker = card.querySelector("[data-display-design]");
+    picker.selectedIndex = 1;
+    picker.dispatchEvent(new Event("change"));
+    card.querySelector("[data-display-assign]").click();
     return true;
   })()`);
   await waitFor("card assigned a saved design", () => evaluate(`${overlay}?.assignment === "dashboard" && !busy`));

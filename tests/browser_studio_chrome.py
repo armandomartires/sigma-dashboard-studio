@@ -121,7 +121,7 @@ def test_studio_chrome_overlay_card(stage, certificate, tmp_path):
                 **{field: current[field] for field in ('epoch', 'revision')}, 'design_id': design, 'display_ref': ref,
             }, {'Idempotency-Key': str(uuid4())})
             assert response == 200
-        baseline = {row['name']: row['assignment_revision'] for row in browser.get('status')['panels']}
+        baseline = {row['display_ref']['device_key']: row['assignment_revision'] for row in browser.get('status')['panels']}
         harness = Path(__file__).with_name('browser_studio_chrome.mjs')
         result = subprocess.run([shutil.which('node'), str(harness)], input=json.dumps({
             'url': browser.origin, 'code': code, 'chrome': chrome_path(), 'overlay': True,
@@ -130,5 +130,8 @@ def test_studio_chrome_overlay_card(stage, certificate, tmp_path):
         }), encoding='utf-8', capture_output=True, timeout=90)
         assert result.returncode == 0, f'{result.stdout}\n{result.stderr}'
         after = browser.get('status')['panels']
-        assert {row['name']: row['assignment_revision'] for row in after} == baseline
+        revisions = {row['display_ref']['device_key']: row['assignment_revision'] for row in after}
+        assert revisions.keys() == baseline.keys()
+        assert revisions[KEYS[0]] > baseline[KEYS[0]]
+        assert revisions[KEYS[1]] == baseline[KEYS[1]]
         assert all(row['last_write'] and not row['write_error'] for row in after)

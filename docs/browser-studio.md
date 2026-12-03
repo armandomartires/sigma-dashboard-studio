@@ -165,9 +165,10 @@ right and then top to bottom. Two panels start side by side, three in a
 row, and four in a 2 × 2 grid. Existing dashboard output continues until
 you choose **Push Mosaic**.
 
-Expand **Saved dashboard output** to preview a saved design using the selected
-panel's brightness and orientation. **Push dashboard** saves the assignment
-and schedules output. An attached display that fails can retry when discovered.
+Each display card offers **Choose a saved dashboard** and **Assign dashboard**.
+Expand **Saved dashboard output** to preview a design with the selected
+display's brightness and orientation before pushing it. Assign and Push both
+save the assignment and schedule output. An attached display that fails can retry when discovered.
 **Stop all output** clears dashboard and Mosaic assignments. Closing the
 browser leaves output running, and a service restart restores the saved
 assignment when restore is enabled.

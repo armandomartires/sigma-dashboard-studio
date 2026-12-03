@@ -332,8 +332,8 @@ button:not(:disabled, .widget-hit, .widget-resize):hover { border-color: var(--a
 #screen-overlay-form { display: grid; gap: .6rem; }
 #screen-overlay-form label, #screen-overlay-form .notice { margin: 0; }
 .overlay-switch { grid-template-columns: minmax(0, 1fr) auto; align-items: center; }
-.overlay-assignment { display: grid; gap: .35rem; }
-.overlay-assignment button { justify-self: start; }
+.display-assignment { display: grid; gap: .35rem; }
+.display-assignment button { justify-self: start; }
 .display-setting { display: grid; gap: .2rem; margin: 0; }
 .display-setting .display-caption { display: flex; justify-content: space-between; gap: .5rem; }
 .display-setting .display-level { color: inherit; font: inherit; font-variant-numeric: tabular-nums; }
