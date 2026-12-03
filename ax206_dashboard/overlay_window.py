@@ -34,6 +34,10 @@ class OverlayWindow:
                                for edge, arrow in TUCK_ARROWS.items()}
         self.drawer_left, self.drawer_right = self.drawer_buttons['left'], self.drawer_buttons['right']
         self.handle = tk.Button(self.window, command=lambda: self.set_drawer(None), **drawer_style)
+        self.resize_grip = tk.Frame(self.window, background=DRAWER_COLOR, borderwidth=0)
+        self.resize_grip.bind('<ButtonPress-1>', self.start_drawer_resize)
+        self.resize_grip.bind('<B1-Motion>', self.drag_drawer_resize)
+        self.resize_grip.bind('<ButtonRelease-1>', self.finish_drawer_resize)
         # A color-keyed layer keeps the arrow solid over the translucent button.
         self.arrow_window = tk.Toplevel(self.window, background='black')
         self.arrow_window.withdraw()
@@ -52,6 +56,9 @@ class OverlayWindow:
         self.image_pixels = self.photo_size = None
         self.placement = None
         self.gesture = self.preview = None
+        self.drawer_resize = None
+        self.reservation = None
+        self.dock_request = self.dock_size = None
         self.slide_after = None
         self.window.bind('<Enter>', self.update_drawer_buttons)
         self.window.bind('<Leave>', self.update_drawer_buttons)
@@ -65,9 +72,12 @@ class OverlayWindow:
         drawer_mode_changed = self.placement is not None and (
             self.placement.drawer_mode != placement.drawer_mode
             or self.placement.drawer_full_edge != placement.drawer_full_edge)
-        if monitor != self.monitor or drawer_mode_changed:
+        physical_change = (monitor.screen or monitor.work) != (self.monitor.screen or self.monitor.work)
+        if physical_change or drawer_mode_changed or placement != self.placement or (
+                monitor != self.monitor and not placement.full_drawer_edge()):
             self.gesture = self.preview = None
-        if monitor != self.monitor or placement != self.placement:
+            self.drawer_resize = None
+        if physical_change or placement != self.placement or (monitor != self.monitor and not placement.full_drawer_edge()):
             self.cancel_slide()
         self.monitor = monitor
         self.placement = placement
@@ -84,8 +94,27 @@ class OverlayWindow:
         self.monitor, self.placement, self.pixels = monitor, placement, pixels
         self.render(self.preview or placement)
 
+    def dock_parameters(self, placement):
+        edge = placement.full_drawer_edge()
+        screen = self.monitor.drawer_area(placement)
+        size = self.monitor.overlay_bounds(placement)[2:]
+        return edge, screen, size[0] if edge in ('left', 'right') else size[1]
+
+    def dock_geometry(self, placement):
+        if placement.reserve_desktop_space and placement.full_drawer_edge() and self.dock_request == self.dock_parameters(placement):
+            return self.dock_size
+
+    def release_reservation(self):
+        if self.reservation is not None:
+            self.reservation.close()
+            self.reservation = None
+
     def render(self, placement):
+        edge = placement.full_drawer_edge()
+        if not (edge and placement.reserve_desktop_space and not placement.drawer):
+            self.release_reservation()
         if placement.drawer:
+            self.resize_grip.place_forget()
             self.label.place_forget()
             self.hide_drawer_buttons()
             self.handle_arrow.configure(text=OPEN_ARROWS[placement.drawer])
@@ -97,9 +126,21 @@ class OverlayWindow:
                 self.arrow_window.withdraw()
             self.handle.place_forget()
             bounds = self.monitor.overlay_bounds(placement)
-            self.draw_frame(bounds[2:], fit=bool(placement.full_drawer_edge()))
+            if edge and placement.reserve_desktop_space:
+                if self.reservation is None:
+                    from ax206_dashboard.windows_appbar import AppBar
+
+                    if self.window.state() == 'withdrawn':
+                        self.desktop.show_window(self.window, bounds)
+                    self.reservation = AppBar(self.desktop, self.window)
+                request = self.dock_parameters(placement)
+                bounds = self.reservation.reserve(*request)
+                if placement == self.placement:
+                    self.dock_request, self.dock_size = request, bounds[2:]
+            self.draw_frame(bounds[2:], fit=bool(edge))
             self.label.place(x=0, y=0, relwidth=1, relheight=1)
             self.window.attributes('-alpha', placement.opacity / 100)
+            self.place_resize_grip(edge, bounds[2:])
         changed = bounds != self.bounds
         if changed:
             if self.bounds is None or bounds[2:] != self.bounds[2:]:
@@ -107,6 +148,8 @@ class OverlayWindow:
             else:
                 self.desktop.place(self.window, bounds)
             self.bounds = bounds
+            if self.reservation is not None:
+                self.reservation.moved()
         if placement.drawer:
             if self.arrow_window.state() == 'withdrawn':
                 self.desktop.show_window(self.arrow_window, bounds)
@@ -181,6 +224,50 @@ class OverlayWindow:
         for button in self.drawer_buttons.values():
             button.place_forget()
 
+    def place_resize_grip(self, edge, size):
+        width, height = size
+        if edge in ('left', 'right'):
+            self.resize_grip.configure(cursor='sb_h_double_arrow')
+            thickness = min(6, width)
+            self.resize_grip.place(x=width - thickness if edge == 'left' else 0,
+                                   y=height // 4, width=thickness, height=max(1, min(48, height // 4)))
+        elif edge:
+            self.resize_grip.configure(cursor='sb_v_double_arrow')
+            thickness = min(6, height)
+            self.resize_grip.place(x=width // 4, y=height - thickness if edge == 'top' else 0,
+                                   width=max(1, min(48, width // 4)), height=thickness)
+        else:
+            self.resize_grip.place_forget()
+            return
+        self.resize_grip.lift()
+
+    def start_drawer_resize(self, event):
+        edge = self.placement.full_drawer_edge()
+        if edge and not self.placement.drawer and self.slide_after is None:
+            side = edge in ('left', 'right')
+            self.drawer_resize = (edge, event.x_root if side else event.y_root, self.bounds[2 if side else 3])
+
+    def drag_drawer_resize(self, event):
+        if self.drawer_resize is None:
+            return
+        edge, start, depth = self.drawer_resize
+        left, top, right, bottom = self.monitor.drawer_area(self.placement)
+        side = edge in ('left', 'right')
+        maximum = right - left if side else bottom - top
+        sign = -1 if edge in ('right', 'bottom') else 1
+        delta = (event.x_root if side else event.y_root) - start
+        depth = max(1, min(maximum, depth + sign * delta))
+        if delta or self.preview is not None:
+            self.preview = replace(self.placement, drawer_depth=depth)
+            self.render(self.preview)
+
+    def finish_drawer_resize(self, event):
+        self.drag_drawer_resize(event)
+        self.drawer_resize = None
+        preview, self.preview = self.preview, None
+        if preview is not None:
+            self.commit(preview)
+
     def resize_corner(self, event):
         left, top, width, height = self.bounds
         x, y = event.x_root - left, event.y_root - top
@@ -252,7 +339,9 @@ class OverlayWindow:
             self.start_slide(side or current.drawer, opening=side is None)
 
     def start_slide(self, side, *, opening):
-        self.gesture = self.preview = None
+        self.gesture = self.preview = self.drawer_resize = None
+        self.release_reservation()
+        self.resize_grip.place_forget()
         self.hide_drawer_buttons()
         self.handle.place_forget()
         if self.arrow_window.state() != 'withdrawn':
@@ -300,4 +389,5 @@ class OverlayWindow:
 
     def close(self):
         self.cancel_slide()
+        self.release_reservation()
         self.window.destroy()

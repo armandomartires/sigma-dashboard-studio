@@ -408,7 +408,8 @@ class StudioAPI:
                                         if row['name'] == panel['name']), None)
                         if current is None:
                             raise StudioError(409, 'overlay_unavailable', 'Connect the updated Windows overlay helper first.')
-                        self.assignments.configure_overlay(panel, data['changes'], enabled=current['enabled'])
+                        self.assignments.configure_overlay(panel, data['changes'], enabled=current['enabled'],
+                                                           live_depth=current['drawer_depth'])
                         if data['changes'].get('enabled') is False:
                             self.writes.pop(panel['name'], None)
                     elif action == 'configure-display':

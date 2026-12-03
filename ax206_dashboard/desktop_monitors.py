@@ -27,6 +27,7 @@ class Placement:
     drawer_full_edge: bool = False
     drawer_edge: str | None = None
     drawer_depth: int | None = None
+    reserve_desktop_space: bool = False
 
     def full_drawer_edge(self):
         if self.drawer_mode and self.drawer_full_edge:

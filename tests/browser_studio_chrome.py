@@ -110,7 +110,7 @@ def test_studio_chrome_overlay_card(stage, certificate, tmp_path):
                 'invitation': invite['invitation'], 'credential': token_urlsafe(32), 'features': ['output']}
         agent.call('enroll', body)
         session = agent.call('connect', body)['session']
-        agent.call('outputs', {'agent_id': body['agent_id'], 'outputs': [], 'overlay_version': 5, 'overlay_monitors': {
+        agent.call('outputs', {'agent_id': body['agent_id'], 'outputs': [], 'overlay_version': 6, 'overlay_monitors': {
             'Display 1 [fixture]': {'enabled': False, 'corner': 'Top right', 'size': 100, 'transparency': 0,
                                     'screen': {'width': 3440, 'height': 1440, 'drawer_edge': None}}}}, session)
         local = [row['display_ref'] for row in browser.get('status')['panels']]

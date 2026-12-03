@@ -96,6 +96,99 @@ def test_full_drawer_spans_each_monitor_edge_and_uses_size_for_depth():
     assert monitor.overlay_bounds(replace(placement, corner='Top center', drawer_depth=1000)) == (-1600, -900, 1600, 900)
 
 
+def test_native_drag_depth_follows_acknowledged_browser_policy():
+    from ax206_dashboard.screen_overlay import overlay_canvas_size, overlay_settings
+
+    monitor = {'controls_version': 6, 'corner': 'Right center', 'drawer_full_edge': True,
+               'reserve_desktop_space': True, 'resize_token': 7, 'drawer_depth': 520,
+               'screen': {'width': 3440, 'height': 1440, 'drawer_edge': 'right'}, 'dock_size': [520, 1392]}
+    policy = {'resize_token': 7, 'drawer_depth': 480, 'reserve_desktop_space': True}
+    assert overlay_canvas_size(overlay_settings(monitor, policy)) == (520, 1392)
+    assert overlay_canvas_size(overlay_settings(monitor, {**policy, 'resize_token': 8})) == (480, 1440)
+
+
+@pytest.mark.skipif(os.name != 'nt', reason='requires a Windows desktop')
+@pytest.mark.skipif(os.environ.get('AX206_TEST_NATIVE_APPBAR') != '1',
+                    reason='requires opting into a temporary work-area change on the signed-in desktop')
+def test_windows_reserved_drawer_restores_work_area_and_tracks_grip_drag():
+    import ctypes as ct
+    from ctypes import wintypes as wt
+    import tkinter as tk
+    from types import SimpleNamespace
+
+    from ax206_dashboard.overlay_window import OverlayWindow
+
+    desktop = WindowsDesktop()
+    desktop.enable_monitor_dpi()
+    if not (monitors := desktop.monitors()):
+        pytest.skip('No interactive Windows monitor.')
+    try:
+        root = tk.Tk()
+    except tk.TclError:
+        pytest.skip('No Tk desktop available.')
+    root.withdraw()
+    monitor = next(iter(monitors.values()))
+    if monitor.work[2] != (monitor.screen or monitor.work)[2]:
+        root.destroy()
+        pytest.skip('A pre-existing appbar occupies the test monitor’s right edge.')
+
+    def wait_for(check):
+        deadline = monotonic() + 6
+        while monotonic() < deadline:
+            root.update()
+            if check():
+                return
+            sleep(.025)
+        pytest.fail('The Windows appbar did not reach the expected bounds.')
+
+    saved = []
+
+    def save(placement):
+        saved.append(placement)
+        return True
+
+    view = OverlayWindow(root, desktop, monitor, save)
+    placement = Placement('Right center', drawer_full_edge=True, drawer_depth=120, reserve_desktop_space=True)
+    app = tk.Toplevel(root)
+    app.geometry(f'300x200+{monitor.work[0] + 30}+{monitor.work[1] + 30}')
+    app.state('zoomed')
+    root.update()
+    desktop.user.GetWindowRect.argtypes = (wt.HWND, ct.POINTER(wt.RECT))
+    desktop.user.GetWindowRect.restype = wt.BOOL
+
+    def app_right():
+        rect = wt.RECT()
+        assert desktop.user.GetWindowRect(desktop.handle(app), ct.byref(rect))
+        return rect.right
+
+    original_app_right = app_right()
+    try:
+        view.present(bytes(480 * 320 * 2), monitor, placement)
+        wait_for(lambda: desktop.monitors()[monitor.key].work[2] == monitor.work[2] - 120)
+        wait_for(lambda: app_right() == original_app_right - 120)
+        assert view.bounds[2] == 120 and view.resize_grip.winfo_viewable()
+        x, y = view.resize_grip.winfo_rootx(), view.resize_grip.winfo_rooty()
+        view.start_drawer_resize(SimpleNamespace(x_root=x, y_root=y))
+        view.drag_drawer_resize(SimpleNamespace(x_root=x - 37, y_root=y))
+        wait_for(lambda: desktop.monitors()[monitor.key].work[2] == monitor.work[2] - 157)
+        wait_for(lambda: app_right() == original_app_right - 157)
+        view.finish_drawer_resize(SimpleNamespace(x_root=x - 37, y_root=y))
+        assert saved[-1].drawer_depth == 157
+        view.set_drawer('right')
+        wait_for(lambda: desktop.monitors()[monitor.key].work == monitor.work and view.handle.winfo_viewable())
+        wait_for(lambda: app_right() == original_app_right)
+        assert view.bounds[2] == 18
+        view.set_drawer(None)
+        wait_for(lambda: desktop.monitors()[monitor.key].work[2] == monitor.work[2] - 157 and view.slide_after is None)
+        assert view.bounds[2] == 157
+    finally:
+        view.close()
+        try:
+            wait_for(lambda: desktop.monitors()[monitor.key].work == monitor.work)
+        finally:
+            root.destroy()
+
+
 def test_helper_only_advertises_edge_settings_to_an_upgraded_service():
     from ax206_dashboard.agent_output import AgentOutput
 
@@ -451,6 +544,12 @@ def test_browser_selects_an_overlay_target_and_recovers_its_monitor(stage, certi
                          and ImageChops.difference(preview, view.image).getbbox() is None)
                 lower = preview.crop((0, canvas_size[1] - 100, depth, canvas_size[1] - 45))
                 assert lower.getextrema() != ((7, 7), (8, 8), (10, 10))
+            resize_x, resize_y = view.resize_grip.winfo_rootx(), view.resize_grip.winfo_rooty()
+            view.start_drawer_resize(SimpleNamespace(x_root=resize_x, y_root=resize_y))
+            view.finish_drawer_resize(SimpleNamespace(x_root=resize_x + 37, y_root=resize_y))
+            wait_for(lambda: displays()[second.key]['overlay']['drawer_depth'] == depth + 37)
+            command('configure-screen-overlay', display_ref=reference, changes={'drawer_depth': depth})
+            wait_for(lambda: view.bounds[2] == depth)
             command('configure-screen-overlay', display_ref=reference, changes={'drawer_depth': None})
             wait_for(lambda: view.bounds == (screen_left, screen_top, width, screen_bottom - screen_top))
             wait_for(lambda: displays()[second.key]['overlay']['drawer_depth'] is None)

@@ -327,11 +327,12 @@ function overlaySettings(panel) {
     const edge = screen?.drawer_edge ?? panel.overlay.corner.split(" ")[0].toLowerCase();
     const side = edge === "left" || edge === "right";
     const fixedName = side ? "Height" : "Width";
-    const fixed = screen?.[side ? "height" : "width"];
+    const fixed = panel.overlay.dock_size?.[side ? 1 : 0] ?? screen?.[side ? "height" : "width"];
     const maximum = screen?.[side ? "width" : "height"];
     const locked = text("div", "", "display-setting");
+    const extent = panel.overlay.dock_size ? "Docked" : "Full monitor";
     locked.append(text("span", fixedName, "display-caption"),
-      text("span", fixed ? `${fixed} px · Full monitor ${fixedName.toLowerCase()}` : "Monitor resolution unavailable"));
+      text("span", fixed ? `${fixed} px · ${extent} ${fixedName.toLowerCase()}` : "Monitor resolution unavailable"));
     settings.append(locked);
 
     const depth = document.createElement("input");
@@ -360,6 +361,13 @@ function overlaySettings(panel) {
       : "Update the Windows overlay helper to use Full edge.", "display-muted"));
     if (fullEdge && panel.overlay.available && panel.overlay.controls_version < 4) {
       settings.append(text("small", "Update the Windows overlay helper to edit the drawer dimension in pixels.", "display-muted"));
+    }
+    if (fullEdge) {
+      const supportsReservation = !panel.overlay.available || panel.overlay.controls_version >= 6;
+      addSwitch("Reserve desktop space", "reserve_desktop_space").dataset.attached = supportsReservation;
+      settings.append(text("small", supportsReservation
+        ? "Reserves room for the open drawer. Tuck it to restore the work area. Drag the drawer’s inner grip to resize it."
+        : "Update the Windows overlay helper to reserve desktop space.", "display-muted"));
     }
   }
   if (legacyHelper) settings.append(text("small", "Update the Windows overlay helper to use edge positions and drawer controls.", "display-muted"));

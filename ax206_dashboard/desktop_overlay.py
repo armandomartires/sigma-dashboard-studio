@@ -37,7 +37,7 @@ class OverlayPlacements:
             policies = document.get('studio_policies', {})
             if isinstance(policies, dict):
                 self.studio_policies = {key: value for key, value in policies.items()
-                                        if valid_overlay_settings(value) and 'enabled' in value}
+                                        if valid_overlay_settings(value, internal=True) and 'enabled' in value}
             for key, value in document['monitors'].items():
                 if isinstance(value, dict):
                     corner, size = value.get('corner'), value.get('size')
@@ -57,6 +57,7 @@ class OverlayPlacements:
                         value.get('drawer_full_edge') is True,
                         drawer_edge if drawer_edge in DRAWER_EDGES else None,
                         drawer_depth if valid_screen_dimension(drawer_depth) else None,
+                        value.get('reserve_desktop_space') is True,
                     )
         except FileNotFoundError:
             pass
@@ -125,7 +126,8 @@ class OverlayAgent:
     def set_overlay_policy(self, policies):
         if (not isinstance(policies, dict) or len(policies) > 16 or any(
                 not isinstance(key, str) or (policy is not None and
-                    (not valid_overlay_settings(policy) or 'enabled' not in policy)) for key, policy in policies.items())):
+                    (not valid_overlay_settings(policy, internal=True) or 'enabled' not in policy))
+                for key, policy in policies.items())):
             raise ValueError('The server returned invalid overlay settings.')
         self.mailbox.policies = policies
 
@@ -392,10 +394,15 @@ class OverlayControl:
             inventory[key] = {'corner': placement.corner, 'size': placement.size,
                               'transparency': 100 - placement.opacity, 'enabled': key in enabled,
                               'drawer_mode': placement.drawer_mode, 'drawer_full_edge': placement.drawer_full_edge,
+                              'reserve_desktop_space': placement.reserve_desktop_space,
+                              'resize_token': (policies.get(key) or {}).get('resize_token', 0),
                               'screen': {'width': right - left, 'height': bottom - top,
                                          'drawer_edge': placement.full_drawer_edge()}}
             if placement.drawer_depth is not None:
                 inventory[key]['drawer_depth'] = placement.drawer_depth
+            window = self.windows.get(key)
+            if window is not None and (size := window.dock_geometry(placement)) is not None:
+                inventory[key]['dock_size'] = size
         self.mailbox.monitors = inventory
 
     def apply_overlay_policies(self):
@@ -414,6 +421,8 @@ class OverlayControl:
             changes = {field: value for field, value in policy.items() if previous.get(field) != value}
             if previous.get('drawer_depth') is not None and 'drawer_depth' not in policy:
                 changes['drawer_depth'] = None
+            if previous.get('resize_token', 0) != policy.get('resize_token', 0):
+                changes['drawer_depth'] = policy.get('drawer_depth')
             placement = self.placements.get(key)
             if 'corner' in changes:
                 placement = replace(placement, corner=changes['corner'], origin=None, drawer=None, drawer_edge=None)
@@ -430,6 +439,8 @@ class OverlayControl:
                 placement = replace(placement, drawer_full_edge=changes['drawer_full_edge'])
             if 'drawer_depth' in changes:
                 placement = replace(placement, drawer_depth=changes['drawer_depth'])
+            if 'reserve_desktop_space' in changes:
+                placement = replace(placement, reserve_desktop_space=changes['reserve_desktop_space'])
             if not waiting and self.commit_placement(key, placement, studio_policy=policy):
                 policies[key] = policy
             else:

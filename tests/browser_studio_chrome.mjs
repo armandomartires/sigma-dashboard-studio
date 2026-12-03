@@ -373,6 +373,12 @@ async function checkScreenOverlay({ send, evaluate }) {
     await waitFor(`full edge ${enabled}`, () => evaluate(`${overlay}?.overlay.drawer_full_edge === ${enabled} && !busy`));
     assert.equal(await evaluate(`${overlay}.assignment`), "dashboard");
     if (enabled) {
+      const reservation = 'document.querySelector(\'[data-display-setting="reserve_desktop_space"]\')';
+      assert.equal(await evaluate(`${reservation}.disabled`), false);
+      for (const reserve of [true, false]) {
+        await evaluate(`${reservation}.click(); true`);
+        await waitFor(`desktop reservation ${reserve}`, () => evaluate(`${overlay}?.overlay.reserve_desktop_space === ${reserve} && !busy`));
+      }
       const depth = 'document.querySelector(\'[data-display-setting="drawer_depth"]\')';
       const size = 'document.querySelector(\'[data-display-setting="size"]\')';
       assert.equal(await evaluate(`Boolean(${size})`), false);

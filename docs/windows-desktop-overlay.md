@@ -82,6 +82,12 @@ available targets, and you assign a dashboard in Designer.
   drawer. This controls how far it extends inward. The dashboard image keeps
   its aspect ratio. Use the hover arrows or the **Position** setting to move
   the drawer to another edge.
+- Turn on **Reserve desktop space** to give the open Full edge drawer a
+  dedicated strip of the monitor. Maximized windows fit beside it. Tucking
+  the drawer releases the strip and leaves the handle accessible. Windows
+  coordinates the drawer with the taskbar, and Designer uses the available
+  docked dimensions. Drag the grip on the drawer’s inner edge to resize it.
+  The new depth is saved and appears on the overlay card.
 - Choose **Design** from a Full edge overlay card to edit at the expanded
   drawer's resolution. For example, a 517 px right-side drawer on a 1440 px
   monitor opens a 517 × 1440 canvas. Saves retain the canvas dimensions, and

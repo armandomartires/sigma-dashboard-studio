@@ -107,12 +107,16 @@ class Assignments:
         self._change(screen_overlays={**overlays, key: {'enabled': True}},
                      removed_displays=sorted(self.removed_displays - {key}))
 
-    def configure_overlay(self, panel, changes, *, enabled):
+    def configure_overlay(self, panel, changes, *, enabled, live_depth=None):
         if not valid_overlay_settings(changes):
             raise ValueError('Invalid screen overlay settings.')
         key, name = panel['key'], panel['name']
         overlays = self.state.get('screen_overlays', {})
-        settings = {**overlays.get(key, {'enabled': enabled}), **changes}
+        previous = overlays.get(key, {'enabled': enabled})
+        settings = {**previous, **changes}
+        if 'drawer_depth' in changes and (changes['drawer_depth'] != previous.get('drawer_depth')
+                                          or changes['drawer_depth'] != live_depth):
+            settings['resize_token'] = self.state['revision'] + 1
         if settings.get('drawer_depth') is None:
             settings.pop('drawer_depth', None)
         if settings == overlays.get(key):
