@@ -288,7 +288,10 @@ def run_service(config, stopped, ready, *, identity, agent_factory=LocalAgent.fo
                 if time.monotonic() >= next_scan:
                     next_scan = time.monotonic() + 5
                     try:
-                        attached = {item.sighting.key for item in agent.discover_displays()}
+                        discovered = agent.discover_displays()
+                        if api is not None:
+                            api.update_inventory(discovered)
+                        attached = {item.sighting.key for item in discovered}
                         connected_keys = attached
                         if settings is None or settings.values['reconnect_displays'] or time.monotonic() < resume_until:
                             assignments.retry_attached(attached)
@@ -300,12 +303,14 @@ def run_service(config, stopped, ready, *, identity, agent_factory=LocalAgent.fo
                         _report_change(previous_status, 'discovery', str(exc))
                         attached = set()
                         connected_keys = set()
+                        if api is not None:
+                            api.update_inventory(())
                 if api is not None:
                     api.drain()
                     api.plugins.discover()
                 frames, mosaic = assignments.tick(api.fields if api is not None else fields)
                 if api is not None:
-                    api.publish(attached=attached, frames=frames, mosaic=mosaic)
+                    api.publish(frames=frames, mosaic=mosaic)
                 for name, error, *_ in frames:
                     _report_change(previous_status, name, error)
                 if mosaic is not None:

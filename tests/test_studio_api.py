@@ -118,7 +118,7 @@ def service(stage, display_factory=FakeDisplay, *, display_power=None):
             return panel
 
         return LocalAgent(local_agent_id(state), sessions=DisplaySessions(device),
-                          scan=lambda: [PanelSighting(key, None, key) for key in tuple(attached)])
+                          scan=lambda: [PanelSighting(key, None, key, '2.10') for key in tuple(attached)])
 
     def start():
         try:
@@ -211,15 +211,16 @@ def test_unchanged_frame_setting_preserves_last_physical_write(stage, monkeypatc
                          'size': [480, 320], 'widgets': []},
         }, {'Idempotency-Key': str(uuid4())})[0] == 200
 
-        def last_write():
-            return next(row['last_write'] for row in browser.get('status')['panels']
-                        if row['display_ref']['device_key'] == key)
+        def display():
+            return next(row for row in browser.get('status')['panels'] if row['display_ref']['device_key'] == key)
 
-        first = eventually(last_write)
+        first = eventually(lambda: display()['last_write'])
         time.sleep(1.2)
-        assert last_write() == first and write_count(devices, key) == 1
+        assert display()['last_write'] == first and write_count(devices, key) == 1
+        assert display()['fps'] == 0.2
+        assert display()['firmware'] == '2.10'
         now[0] = 5
-        eventually(lambda: last_write() != first)
+        eventually(lambda: display()['last_write'] != first)
         assert write_count(devices, key) == 2
 
 
@@ -545,6 +546,10 @@ def test_browser_retries_only_the_failed_mosaic_slice(stage):
 
     with service(stage, InterruptedDisplay) as (browser, code, attached, devices):
         browser.unlock(code)
+        prefs = browser.get('settings')
+        assert browser.call('/api/v1/settings', 'POST', {
+            'revision': prefs['revision'], 'action': 'save', 'changes': {'reconnect_displays': False},
+        })[0] == 200
         attached.remove(KEYS[0])  # Discovery must not automatically retry this slice.
         state = browser.get('status')
         refs = [next(row['display_ref'] for row in state['panels'] if row['display_ref']['device_key'] == key) for key in KEYS]
@@ -564,9 +569,11 @@ def test_browser_retries_only_the_failed_mosaic_slice(stage):
 
         eventually(lambda: slices() == ['failed', 'delivered'])
         assert output('retry-slice', {'display_ref': refs[1]})[0] == 409
+        assert output('reconnect-display', {'display_ref': refs[0]})[1]['error']['code'] == 'display_offline'
         healthy = write_count(devices, KEYS[1])
         fail.clear()
-        assert output('retry-slice', {'display_ref': refs[0]})[0] == 200
+        attached.add(KEYS[0])
+        assert output('reconnect-display', {'display_ref': refs[0]})[0] == 200
         eventually(lambda: slices() == ['delivered', 'delivered'])
         eventually(lambda: write_count(devices, KEYS[1]) > healthy)
         assert write_count(devices, KEYS[0]) > 0

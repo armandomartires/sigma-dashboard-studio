@@ -152,6 +152,14 @@ to save the setting and apply it to subsequent frames of the current
 assignment. Changes persist across service restarts. Mosaic tiles require a
 landscape orientation while assigned. Paired display settings are read-only.
 
+**Firmware** shows the local AX206's USB-reported device release when available.
+**FPS** is the number of acknowledged output frames per second over the past five
+seconds. Skipped unchanged frames do not count.
+
+**Reconnect** checks detection immediately and retries the selected display's
+interrupted dashboard or Mosaic slice. A display that is still absent reports
+that it is offline. Other assignments keep running.
+
 Select **Identify** to flash one connected local AX206 white for about a
 second. The engine restores that panel's last acknowledged frame and resumes
 its regular dashboard or Mosaic output. The other displays keep updating.
