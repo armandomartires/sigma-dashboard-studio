@@ -148,7 +148,10 @@ def serve(input_stream, output_stream, *, fake=False, agent=None, agent_factory=
                     elif op == 'retry_mosaic':
                         result = assignments.retry_mosaic(command['name'], command['panel'])
                     elif op == 'scan':
-                        result = [asdict(display.sighting) for display in agent.discover_displays()] if agent else []
+                        result = []
+                        for display in agent.discover_displays() if agent else ():
+                            sighting = display.sighting
+                            result.append({'key': sighting.key, 'serial': sighting.serial, 'location': sighting.location})
                     elif op == 'show':
                         show(command['key'], base64.b64decode(command['pixels']))
                     elif op == 'present':

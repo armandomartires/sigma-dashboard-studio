@@ -48,7 +48,7 @@ def test_independent_agent_capabilities_through_engine(telemetry):
 
     panel = Panel(LEFT)
     sessions = None if telemetry else DisplaySessions(lambda key: panel)
-    scan = None if telemetry else lambda: [PanelSighting(LEFT, '20201115', 'port 8.1')]
+    scan = None if telemetry else lambda: [PanelSighting(LEFT, '20201115', 'port 8.1', '1.00')]
     monitor_events = []
     monitor = SimpleNamespace(inject=monitor_events.append, close=lambda: monitor_events.append('close'))
     agent = LocalAgent('test-agent', sampler=SystemSampler(Probe()) if telemetry else None,
