@@ -59,7 +59,7 @@ The service optionally exposes a separate TLS agent endpoint with explicit one-u
 
 Browser Studio also provides canvas and template authoring, versioned library saves, nested compound drafts, saved widgets and defaults, data-source settings, and Mosaic calibration and independent slice retry. Canvas saves keep output assignments separate. Designer and Mosaic preview through the engine raster, and output commands run on the assignment owner. The S005 rehearsal exercised both physical AX206s from a copied installation and restored the installed service. See docs/browser-studio.md and docs/browser-cutover.md.
 
-The installed S005 engine passed both AX206 outputs under LocalService at startup and after restart. `studio.cmd` opens Browser Studio by default through the service-published loopback address. The address record contains the port and service process ID. Operators retrieve the access code separately. The desktop app remains available through `python -m ax206_dashboard ui`. This workstation service uses Manual startup.
+The installed S005 engine passed both AX206 outputs under LocalService at startup and after restart. `studio.cmd` opens Browser Studio by default through the service-published loopback address. The address record contains the port and service process ID. Operators retrieve the access code separately. The desktop app remains available through `python -m ax206_dashboard ui`. This workstation service uses delayed automatic startup. The AX206 Hardware Sensors startup task supplies CPU telemetry without the tray. See docs/system-monitor.md.
 
 Disposable Windows Sandbox clean install/restart/retained reinstall and fresh AlmaLinux nspawn installer/lifecycle verification passed without replacing the workstation service. Linux installation normalizes the private runtime to root-owned files/directories without group/other write access, including Windows-built bundles, while preserving interpreter symlink targets. The retained stopped WSL runtime was hardened with identical code/data bytes. Physical Linux cold boot/direct USB and all native macOS qualification remain open. See docs/clean-install-verification.md.
 
@@ -85,6 +85,18 @@ WSL used an isolated unit with fixture assignments and no USB. Restored Windows
 subdirectories have protected DACLs and require explicit dedicated-service SID
 grants on every object before use. These rehearsals do not qualify fresh candidate
 installers, physical Linux boot/USB or macOS. See docs/service-upgrade-verification.md.
+
+Browser Studio Displays & USB applies idle dimming and the host-local night
+schedule to both individual and Mosaic AX206 output. The Windows service
+uses the native suspend and resume notifications for the clock, black-frame
+or hold behavior. The Studio tray supplies the active console's idle age
+when the service cannot obtain it directly. See docs/browser-studio.md.
+
+Browser Studio General can request Windows service startup changes through
+the signed-in tray and UAC. Launcher and tray preferences are published
+from the service. Managed library folders switch on service restart, and
+the engine keeps pushed assignments in its canonical store.
+See docs/browser-studio.md.
 
 ## Environment
 

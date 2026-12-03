@@ -27,8 +27,10 @@ class AgentRouter:
         return result
 
     def reconcile_assignments(self, state):
+        overlays = state.get('screen_overlays', {})
         intents = {target['panel']['key']: target['revision'] for target in state['targets'].values()
-                   if output_ref(target['panel']['key']) is not None}
+                   if output_ref(target['panel']['key']) is not None
+                   and overlays.get(target['panel']['key'], {}).get('enabled', True)}
         mosaic = state['mosaic']
         if mosaic:
             for name, panel in mosaic['panels'].items():
@@ -36,9 +38,15 @@ class AgentRouter:
                         (name not in mosaic['excluded'] or name in mosaic['pending']) and
                         output_ref(panel['key']) is not None):
                     intents[panel['key']] = mosaic['revision']
-        self.authority.outputs.reconcile(intents)
+        self.authority.outputs.reconcile(intents, overlays=overlays, removed=state.get('removed_displays', ()))
 
     def show_assignment(self, reference, pixels, revision, *, cancelled=None):
         if reference.agent_id == self.agent_id:
             return self.local.show(reference, pixels, cancelled=cancelled)
         return self.authority.outputs.submit(output_key(reference), pixels, revision, cancelled or (lambda: False))
+
+    def overlay_size(self, key):
+        return self.authority.outputs.overlay_size(key)
+
+    def show_overlay_assignment(self, key, image, size, revision, cancelled):
+        self.authority.outputs.submit(key, image, revision, cancelled, image_size=size)

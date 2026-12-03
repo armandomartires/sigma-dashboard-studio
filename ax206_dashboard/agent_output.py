@@ -6,6 +6,7 @@ from threading import Event, Thread
 import time
 
 from ax206_dashboard.protocol_error import StudioError
+from ax206_dashboard.screen_overlay import DRIVER as OVERLAY_DRIVER, MAX_OVERLAY_PNG, valid_overlay_raster
 
 
 class AgentOutput:
@@ -13,6 +14,7 @@ class AgentOutput:
         self.client, self.session, self.agent = client, session, agent
         self.stopped = Event()
         self.workers = {}
+        self.overlay_peer_version = None
         try:
             self.refresh()
         except BaseException:
@@ -29,8 +31,34 @@ class AgentOutput:
                             'width': 480, 'height': 320, 'pixel_format': 'rgb565-be'})
         if len(outputs) > 16:
             raise ValueError('Agent output supports at most 16 panels.')
-        self.client.call('outputs', {'agent_id': self.agent.agent_id, 'outputs': outputs}, self.session)
+        body = {'agent_id': self.agent.agent_id, 'outputs': outputs}
+        monitor_inventory = getattr(self.agent, 'overlay_inventory', None)
+        if monitor_inventory is not None:
+            from ax206_dashboard.screen_overlay import OVERLAY_VERSION, overlay_settings_for_version
+
+            monitors = monitor_inventory()
+            version = min(self.overlay_peer_version or 1, OVERLAY_VERSION)
+            body['overlay_monitors'] = {key: overlay_settings_for_version(values, version)
+                                        for key, values in monitors.items()}
+            body['overlay_version'] = OVERLAY_VERSION if self.overlay_peer_version is None else version
+        result = self.client.call('outputs', body, self.session)
         current = {(row['driver'], row['device_key']) for row in outputs}
+        if monitor_inventory is not None:
+            from ax206_dashboard.screen_overlay import DRIVER
+
+            self.overlay_peer_version = result.get('overlay_version', 1)
+            policies = result.get('overlays', {})
+            if type(self.overlay_peer_version) is not int or self.overlay_peer_version < 1:
+                raise ValueError('The server returned an invalid overlay version.')
+            if not isinstance(policies, dict) or policies.keys() - body['overlay_monitors'].keys():
+                raise ValueError('The server returned settings for an unknown monitor.')
+            self.agent.set_overlay_policy(policies)
+            for key, policy in policies.items():
+                if policy is not None:
+                    if policy['enabled']:
+                        current.add((DRIVER, key))
+                    else:
+                        current.discard((DRIVER, key))
         for key in tuple(self.workers):
             if key not in current:
                 self.workers[key][0].set()
@@ -51,16 +79,24 @@ class AgentOutput:
                 frame = self.client.call('frame-poll', body, self.session)['frame']
                 if frame is not None and frame['frame_id'] != last:
                     pixels = b64decode(frame['pixels'], validate=True)
-                    if len(pixels) != 480 * 320 * 2:
-                        raise ValueError('Frame size does not match the AX206 output.')
+                    size = frame.get('image_size')
+                    if size is not None:
+                        if key[0] != OVERLAY_DRIVER or not valid_overlay_raster(size) or not 1 <= len(pixels) <= MAX_OVERLAY_PNG:
+                            raise ValueError('Invalid overlay image.')
+                    elif len(pixels) != 480 * 320 * 2:
+                        raise ValueError('Frame size does not match the RGB565 output.')
                     claim = {**body, 'frame_id': frame['frame_id'], 'revision': frame['revision']}
                     self.client.call('frame-claim', claim, self.session)
                     if self.stopped.is_set() or stopped.is_set():
                         return
                     success = False
                     try:
-                        self.agent.show(self.agent.display_ref(key[1]), pixels,
-                                        cancelled=lambda: self.stopped.is_set() or stopped.is_set())
+                        reference = self.agent.display_ref(key[1])
+                        cancelled = lambda: self.stopped.is_set() or stopped.is_set()
+                        if size is None:
+                            self.agent.show(reference, pixels, cancelled=cancelled)
+                        else:
+                            self.agent.show_overlay_frame(reference, pixels, tuple(size), cancelled=cancelled)
                         success = not self.stopped.is_set() and not stopped.is_set()
                     except (OSError, RuntimeError, ValueError):
                         pass

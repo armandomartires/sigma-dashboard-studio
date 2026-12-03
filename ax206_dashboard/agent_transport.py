@@ -2,6 +2,7 @@
 
 from http.client import HTTPSConnection
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from functools import partial
 import json
 from pathlib import Path
 import ssl
@@ -153,6 +154,10 @@ class AgentClient:
             client.request('POST', PREFIX + action, json.dumps(body, allow_nan=False), headers)
             response = client.getresponse()
             limit = 1500000 if action == 'frame-poll' else LIMIT
+            if action == 'frame-poll' and body.get('driver') == 'windows-overlay':
+                from ax206_dashboard.screen_overlay import MAX_OVERLAY_PNG
+
+                limit = ((MAX_OVERLAY_PNG + 2) // 3) * 4 + 8192
             payload = response.read(limit + 1)
             if len(payload) > limit:
                 raise ValueError('Agent response exceeds the protocol limit.')
@@ -184,8 +189,14 @@ class AgentClient:
 
 def service_listener(state, engine_id, config):
     """Opt-in listener; absence preserves the qualified loopback-only service."""
+    _, start = prepare_service_listener(state, engine_id, config)
+    return start() if start is not None else None
+
+
+def prepare_service_listener(state, engine_id, config):
+    """Read the paired catalog once, independently of opening the listener socket."""
     if config is None:
-        return None
+        return None, None
     if (not isinstance(config, dict) or set(config) != {'host', 'port', 'certificate', 'key'} or
             not isinstance(config['host'], str) or not config['host'] or
             type(config['port']) is not int or not 1024 <= config['port'] <= 65535):
@@ -195,5 +206,6 @@ def service_listener(state, engine_id, config):
             raise ValueError('Pairing certificate and key paths must be absolute.')
     from ax206_dashboard.pairing import PairingAuthority
 
-    return AgentServer(PairingAuthority(state, engine_id), config['host'], config['port'],
-                       config['certificate'], config['key'])
+    authority = PairingAuthority(state, engine_id)
+    return authority, partial(AgentServer, authority, config['host'], config['port'],
+                              config['certificate'], config['key'])

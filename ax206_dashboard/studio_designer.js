@@ -68,6 +68,10 @@ class PreviewPump {
       this.url = URL.createObjectURL(blob);
       this.image.src = this.url;
       if (previous) URL.revokeObjectURL(previous);
+      if (studioPreferences.developer_mode && studioPreferences.highlight_redraw &&
+          !studioPreferences.reduce_motion && !matchMedia("(prefers-reduced-motion: reduce)").matches) {
+        this.image.animate([{ opacity: 0.6 }, { opacity: 1 }], 180);
+      }
       this.message.textContent = "";
     } catch (error) {
       if (generation === this.generation) this.message.textContent = error.message;
@@ -117,19 +121,33 @@ class LayoutEditor {
     this.picture = document.createElement("img");
     this.picture.alt = "Engine-rendered layout";
     this.overlays = text("div", "", "edit-overlays");
-    board.append(this.picture, this.overlays);
+    this.previewBounds = text("div", "", "preview-bounds");
+    this.previewBounds.setAttribute("aria-hidden", "true");
+    board.append(this.picture, this.overlays, this.previewBounds);
+    this.exampleNote = text("p", "Preview includes example or static values.", "settings-hint");
+    this.exampleNote.hidden = true;
     this.board = board;
     this.message = text("p", "", "notice");
     this.message.setAttribute("role", "status");
     this.layers = text("div", "", "editor-layers");
     this.inspector = text("div", "", "editor-inspector");
     const main = text("div", "", "editor-main");
-    const artwork = text("div", "", "editor-artwork");
+    if (options.pageGrid) main.classList.add("page-grid-row", "workspace-panels");
+    const sidebar = text("div", "", "editor-sidebar");
+    const widgets = text("section", "", "card editor-library");
+    widgets.append(text("h3", "Widgets"), toolbar, reusable);
+    const layers = text("section", "", "card editor-layer-panel");
+    layers.append(text("h3", "Layers"), this.layers);
+    sidebar.append(widgets, layers);
+    const artwork = text("section", "", "card editor-artwork");
+    artwork.append(text("h3", "Canvas"));
+    if (options.canvasTools) artwork.append(options.canvasTools);
     const viewport = text("div", "", "editor-viewport");
     viewport.append(board);
-    artwork.append(viewport, this.message, this.layers);
-    main.append(artwork, this.inspector);
-    container.append(toolbar, reusable, main);
+    artwork.append(viewport, this.exampleNote, this.message);
+    this.inspector.classList.add("card");
+    main.append(sidebar, artwork, this.inspector);
+    container.append(main);
     this.preview = new PreviewPump(this.picture, this.message, options.preview);
 
     board.addEventListener("pointerdown", (event) => {
@@ -355,11 +373,13 @@ class LayoutEditor {
   }
 
   draw(inspect = true) {
+    this.board.closest(".editor-main").dataset.readOnly = this.options.readOnly();
     this.selected = new Set([...this.selected].filter((id) => this.items.some((item) => item.id === id)));
     const [width, height] = this.options.size();
     this.board.style.aspectRatio = `${width} / ${height}`;
     const zoom = this.options.zoom();
-    this.board.style.width = zoom ? `${width * zoom / 100}px` : "100%";
+    this.board.style.width = zoom ? `${width * zoom / 100}px`
+      : `min(100%, calc(var(--editor-fit-height) * ${width / height}))`;
     this.board.style.setProperty("--grid-size", `${800 / width}% ${800 / height}%`);
     this.board.dataset.grid = this.options.grid();
     this.board.dataset.guides = this.options.guides();
@@ -373,14 +393,17 @@ class LayoutEditor {
     this.drawOverlays(this.items);
     this.layers.replaceChildren(...this.items.map((item) => {
       const layer = button(item.label || item.kind, (event) => this.select(item.id, event.shiftKey));
+      layer.append(text("small", item.kind));
       layer.setAttribute("aria-pressed", this.selected.has(item.id));
       return layer;
     }));
+    if (!this.items.length) this.layers.append(text("p", "No widgets on this canvas."));
     if (inspect) this.drawInspector();
   }
 
   drawOverlays(items) {
     const [width, height] = this.options.size();
+    this.drawPreviewDecorations(items);
     this.overlays.hidden = this.options.readOnly();
     this.overlays.replaceChildren(...items.map((item) => {
       const hit = button("", () => this.select(item.id, false));
@@ -406,6 +429,25 @@ class LayoutEditor {
       resize.addEventListener("pointerdown", (event) => this.startPointer(event, item.id, true));
       this.overlays.append(resize);
     }
+  }
+
+  drawPreviewDecorations(items) {
+    const showBounds = this.options.readOnly() && studioPreferences.developer_mode && studioPreferences.widget_bounds;
+    this.previewBounds.hidden = !showBounds;
+    if (showBounds) {
+      const [width, height] = this.options.size();
+      this.previewBounds.replaceChildren(...items.map((item) => {
+        const bounds = document.createElement("span");
+        bounds.style.left = (100 * item.x / width) + "%";
+        bounds.style.top = (100 * item.y / height) + "%";
+        bounds.style.width = (100 * item.w / width) + "%";
+        bounds.style.height = (100 * item.h / height) + "%";
+        return bounds;
+      }));
+    }
+    const hasStatic = (widget) => widget.compound ? widget.compound.children.some(hasStatic)
+      : widget.kind !== "CLOCK" && !widget.source_ref && !widget.source && Boolean(widget.value);
+    this.exampleNote.hidden = studioPreferences.mark_example_data === false || !items.some(hasStatic);
   }
 
   drawInspector() {
@@ -452,10 +494,14 @@ class LayoutEditor {
 
   alignment() {
     const [width, height] = this.options.size();
-    const controls = text("div", "", "actions");
-    for (const [label, axis, edge] of [["Align left", "x", 0], ["Center horizontally", "x", .5], ["Align right", "x", 1],
-      ["Align top", "y", 0], ["Center vertically", "y", .5], ["Align bottom", "y", 1]]) {
-      controls.append(button(label, () => this.change((items) => {
+    const controls = text("div", "", "actions alignment");
+    controls.setAttribute("role", "group");
+    controls.setAttribute("aria-label", "Alignment");
+    for (const [label, icon, axis, edge] of [
+      ["Align left", "left", "x", 0], ["Center horizontally", "center", "x", .5], ["Align right", "right", "x", 1],
+      ["Align top", "top", "y", 0], ["Center vertically", "middle", "y", .5], ["Align bottom", "bottom", "y", 1],
+    ]) {
+      const control = button("", () => this.change((items) => {
         const chosen = items.filter((item) => this.selected.has(item.id));
         const dim = axis === "x" ? "w" : "h";
         const span = axis === "x" ? width : height;
@@ -463,7 +509,14 @@ class LayoutEditor {
         const end = chosen.length > 1 ? Math.max(...chosen.map((item) => item[axis] + item[dim])) : span;
         chosen.forEach((item) => { item[axis] = Math.round(start + (end - start - item[dim]) * edge); });
         return items;
-      })));
+      }));
+      control.setAttribute("aria-label", label);
+      control.title = label;
+      const image = document.createElement("img");
+      image.src = `/brand/align-${icon}.svg`;
+      image.alt = "";
+      control.append(image);
+      controls.append(control);
     }
     this.inspector.append(controls);
   }

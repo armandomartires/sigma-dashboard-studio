@@ -9,6 +9,7 @@ from __future__ import annotations
 import logging
 import threading
 from contextlib import ExitStack
+from time import monotonic
 from typing import Protocol
 
 import ax206_dashboard.log  # noqa: F401  null handler until configure_logging
@@ -37,6 +38,10 @@ class DisplaySessions:
         self.factory = factory
         self.panels = {}
         self.locks = {}
+        self.frames = {}
+        self.last_transfer = {}
+        self.changed_frames_only = False
+        self.log_usb_traffic = False
 
     def _use(self, key, action, cancelled=None) -> None:
         with self.locks.setdefault(key, threading.Lock()):
@@ -56,6 +61,8 @@ class DisplaySessions:
                     action(panel)
             except Exception:
                 self.panels.pop(key, None)
+                self.frames.pop(key, None)
+                self.last_transfer.pop(key, None)
                 try:
                     panel.close()
                 except Exception:
@@ -63,16 +70,49 @@ class DisplaySessions:
                 raise
 
     def show(self, key, pixels, *, cancelled=None) -> None:
-        self._use(key, lambda panel: panel.show_frame(pixels), cancelled)
+        def display(panel):
+            # Periodically write even a static frame to detect failed connections.
+            if (self.changed_frames_only and self.frames.get(key) == pixels
+                    and monotonic() - self.last_transfer[key] < 5):
+                return
+            panel.show_frame(pixels)
+            self.frames[key] = pixels
+            self.last_transfer[key] = monotonic()
+            if self.log_usb_traffic:
+                log.info("Display transfer to %s: %d bytes", key, len(pixels))
+
+        self._use(key, display, cancelled)
 
     def fill(self, key, rgb) -> None:
-        self._use(key, lambda panel: panel.fill(*rgb))
+        def display(panel):
+            panel.fill(*rgb)
+            self.frames.pop(key, None)
+            self.last_transfer.pop(key, None)
+
+        self._use(key, display)
+
+    def flash(self, key, pixels, on_flash, hold, *, cancelled) -> None:
+        """Flash one device, then replay its last frame under the same device lock."""
+        def display(panel):
+            previous = self.frames.get(key)
+            if previous is None:
+                raise ValueError('This panel has no frame to restore.')
+            try:
+                panel.show_frame(pixels)
+                on_flash()
+                hold()
+            finally:
+                panel.show_frame(previous)
+
+        self._use(key, display, cancelled)
 
     def release(self, key) -> None:
         lock = self.locks.get(key)
         if lock is not None:
             with lock:
                 panel = self.panels.pop(key, None)
+                self.frames.pop(key, None)
+                self.last_transfer.pop(key, None)
                 if panel is not None:
                     panel.close()
 

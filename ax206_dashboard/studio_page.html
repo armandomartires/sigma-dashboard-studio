@@ -3,20 +3,24 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>AX206 Studio</title>
+  <title>AX206 Dashboard Studio</title>
   <link rel="stylesheet" href="/studio.css">
   <script src="/studio.js" defer></script>
+  <script src="/settings.js" defer></script>
   <script src="/designer.js" defer></script>
   <script src="/authoring.js" defer></script>
 </head>
 <body>
   <header class="masthead">
-    <div class="shell masthead-content">
-      <h1>AX206 <span>Studio</span></h1>
+    <div class="masthead-content">
+      <button id="nav-toggle" class="nav-toggle" type="button" aria-label="Show navigation labels"
+        aria-controls="studio-navigation" aria-expanded="false" hidden><img src="/brand/menu.svg" alt=""></button>
+      <h1><img src="/brand/mark.png" width="24" height="24" alt=""> SIGMA<span>recon</span></h1>
+      <span id="studio-location" class="studio-location">Dashboard Studio</span>
       <span id="connection" class="connection" data-state="offline">Locked</span>
     </div>
   </header>
-  <main class="shell">
+  <main>
     <section class="card access" id="access" aria-labelledby="access-title">
       <h2 id="access-title">Unlock Studio</h2>
       <p id="access-help">Open PowerShell as administrator in the project folder, then run this command. The Windows service must be installed and running.</p>
@@ -33,20 +37,73 @@
       <p id="access-result" class="notice" role="status"></p>
     </section>
     <div id="workspace" hidden>
-      <nav class="actions studio-navigation" aria-label="Studio sections">
-        <a href="#output-title">Output</a>
-        <a href="#designer-title">Designer</a>
-        <a href="#mosaic-title">Mosaic</a>
-        <a href="#telemetry-title">Data sources</a>
+      <nav id="studio-navigation" class="studio-navigation" aria-label="Studio sections">
+        <a href="#output-title" title="Displays" aria-current="page"><img src="/brand/monitor.svg" alt=""><span>Displays</span></a>
+        <a href="#designer-title" title="Designer"><img src="/brand/edit-pencil.svg" alt=""><span>Designer</span></a>
+        <a href="#mosaic-title" title="Mosaic"><img src="/brand/frame-select.svg" alt=""><span>Mosaic</span></a>
+        <a href="#telemetry-title" title="Data sources"><img src="/brand/database.svg" alt=""><span>Data sources</span></a>
+        <a href="#settings-title" title="Settings"><img src="/brand/settings.svg" alt=""><span>Settings</span></a>
       </nav>
-      <div class="workbench">
-        <section class="card output" aria-labelledby="output-title">
-          <div class="section-header"><h2 id="output-title" tabindex="-1">Dashboard output</h2></div>
+      <section class="studio-view page-grid device-manager" data-studio-view="output-title" aria-labelledby="output-title">
+        <div class="view-heading page-grid-row display-heading">
+          <div class="display-heading-title">
+            <p class="display-caption" id="display-bus">Display inventory</p>
+            <h2 id="output-title" tabindex="-1">Connected displays</h2>
+          </div>
+          <p class="display-count"><span class="display-caption">Online</span>
+            <span><strong id="display-count">0</strong><small id="display-total"> / 0</small></span>
+          </p>
+          <p class="display-count" aria-live="polite"><span class="display-caption">Selected</span>
+            <strong id="mosaic-selected-count">0</strong>
+          </p>
+          <div class="display-heading-actions">
+            <button id="add-screen-overlay" type="button">Add Screen Overlay</button>
+            <button id="refresh-displays" type="button">Refresh inventory</button>
+            <button id="merge-displays" class="primary" type="button" disabled>Merge into Mosaic</button>
+          </div>
+        </div>
+        <section class="page-grid-row inventory" aria-label="Display inventory">
+          <ul id="panels" class="panels page-grid-row display-cards"></ul>
+          <p id="display-action-status" class="notice" role="status"></p>
+        </section>
+        <dialog id="screen-overlay-dialog" aria-labelledby="screen-overlay-title" aria-describedby="screen-overlay-help">
+          <form id="screen-overlay-form">
+            <h3 id="screen-overlay-title">Add Screen Overlay</h3>
+            <p id="screen-overlay-help" class="display-muted"></p>
+            <label for="screen-overlay-monitor">Monitor</label>
+            <select id="screen-overlay-monitor" required></select>
+            <div id="existing-screen-overlays" class="actions" hidden></div>
+            <div class="actions">
+              <button id="cancel-screen-overlay" type="button">Cancel</button>
+              <button id="confirm-screen-overlay" class="primary" type="submit">Add overlay</button>
+            </div>
+            <p id="screen-overlay-status" class="notice" role="status"></p>
+          </form>
+        </dialog>
+        <div class="page-grid-row display-summary">
+          <section class="card" aria-labelledby="saved-mosaics-title">
+            <div class="section-header"><h3 id="saved-mosaics-title">Saved mosaics</h3></div>
+            <p id="display-mosaic-message" class="display-muted">Loading saved mosaics…</p>
+            <div class="display-table" id="display-mosaic-table" hidden>
+              <table aria-labelledby="saved-mosaics-title">
+                <thead><tr><th scope="col">Name</th><th scope="col">Layout</th><th scope="col">Canvas</th><th scope="col">Displays</th><th scope="col">State</th></tr></thead>
+                <tbody id="display-mosaics"></tbody>
+              </table>
+            </div>
+          </section>
+          <section class="card" aria-labelledby="display-activity-title">
+            <div class="section-header"><h3 id="display-activity-title">Display activity</h3></div>
+            <ul id="display-activity" class="display-activity"></ul>
+          </section>
+        </div>
+        <details class="card output" id="display-output">
+          <summary>Saved dashboard output</summary>
+          <div class="section-header"><h3 id="saved-output-title">Dashboard output</h3></div>
           <div class="frame">
             <p id="preview-status">Choose a saved design and a display.</p>
             <img id="preview" width="480" height="320" alt="Rendered dashboard preview" hidden>
           </div>
-          <form id="controls" aria-labelledby="output-title">
+          <form id="controls" aria-labelledby="saved-output-title">
             <div class="fields">
               <div><label for="design">Saved design</label><select id="design" required><option value="">Choose a design</option></select></div>
               <div><label for="target">Target display</label><select id="target" required><option value="">Choose a display</option></select></div>
@@ -57,29 +114,27 @@
             </div>
           </form>
           <p id="action-status" class="notice" role="status"></p>
-        </section>
-        <section class="card inventory" aria-labelledby="inventory-title">
-          <div class="section-header"><h2 id="inventory-title">Displays</h2></div>
-          <p id="agent"></p>
-          <ul id="panels" class="panels"></ul>
-        </section>
-      </div>
-      <section class="card authoring" aria-labelledby="designer-title">
-        <div class="section-header"><h2 id="designer-title">Designer</h2></div>
-        <div class="actions authoring-actions">
-          <div><label for="canvas-library">Library</label><select id="canvas-library"></select></div>
-          <button id="canvas-open" type="button">Open</button>
-          <button id="canvas-new" type="button">New canvas</button>
-          <button id="canvas-save" type="button" class="primary">Save canvas</button>
-          <button id="canvas-copy" type="button">Save as copy</button>
+        </details>
+      </section>
+      <section class="studio-view page-grid authoring" data-studio-view="designer-title" aria-labelledby="designer-title" hidden>
+        <div class="view-heading"><h2 id="designer-title" tabindex="-1">Designer</h2></div>
+        <div class="toolbar card">
+          <div class="toolbar-group actions">
+            <div class="toolbar-field"><label for="canvas-name">Canvas name</label><input id="canvas-name" maxlength="120" value="Untitled"></div>
+            <div class="toolbar-field"><label for="canvas-library">Library</label><select id="canvas-library"></select></div>
+            <button id="canvas-open" type="button">Open</button>
+            <button id="canvas-new" type="button">New canvas</button>
+            <button id="canvas-save" type="button" class="primary">Save canvas</button>
+            <button id="canvas-copy" type="button">Save as copy</button>
+          </div>
+          <div class="toolbar-group actions">
+            <div class="toolbar-field"><label for="designer-target">Target display</label><select id="designer-target"></select></div>
+            <button id="designer-device-view" type="button" aria-pressed="false">Device preview</button>
+            <button id="designer-push" class="primary" type="button">Push draft</button>
+          </div>
+          <p id="designer-message" class="notice" role="status"></p>
         </div>
-        <div class="fields">
-          <div><label for="canvas-name">Canvas name</label><input id="canvas-name" maxlength="120" value="Untitled"></div>
-          <div><label for="designer-target">Target display</label><select id="designer-target"></select></div>
-        </div>
-        <div class="actions">
-          <button id="designer-device-view" type="button" aria-pressed="false">Device preview</button>
-          <button id="designer-push" type="button">Push draft</button>
+        <div id="designer-canvas-tools" class="actions canvas-tools">
           <button id="designer-grid" type="button" aria-pressed="true">Grid</button>
           <button id="designer-snap" type="button" aria-pressed="true">Snap</button>
           <button id="designer-guides" type="button" aria-pressed="true">Center guides</button>
@@ -87,8 +142,7 @@
             <select id="designer-zoom"><option value="100">100%</option><option value="125">125%</option><option value="150">150%</option><option value="200">200%</option></select>
           </label>
         </div>
-        <p id="designer-message" class="notice" role="status"></p>
-        <div id="designer-editor"></div>
+        <div id="designer-editor" class="page-grid-row"></div>
       </section>
       <dialog id="compound-dialog" aria-labelledby="compound-title">
         <div class="section-header"><h2 id="compound-title">Compound contents</h2></div>
@@ -101,46 +155,95 @@
         </div>
         <div id="compound-editor"></div>
       </dialog>
-      <section class="card authoring" aria-labelledby="mosaic-title">
-        <div class="section-header"><h2 id="mosaic-title">Mosaic</h2></div>
-        <div class="fields">
-          <div><label for="mosaic-library">Saved calibration</label><select id="mosaic-library"></select></div>
-          <div><label for="mosaic-name">Calibration name</label><input id="mosaic-name" maxlength="120"></div>
-          <div><label for="mosaic-layout">Grid</label><select id="mosaic-layout"></select></div>
-          <div><label for="mosaic-gap">Bezel gap in pixels</label><input id="mosaic-gap" type="number" min="0" max="160" value="24"></div>
+      <section class="studio-view page-grid authoring" data-studio-view="mosaic-title" aria-labelledby="mosaic-title" hidden>
+        <div class="view-heading"><h2 id="mosaic-title" tabindex="-1">Mosaic</h2></div>
+        <div class="toolbar card">
+          <div class="toolbar-group actions">
+            <div class="toolbar-field"><label for="mosaic-name">Calibration name</label><input id="mosaic-name" maxlength="120"></div>
+            <div class="toolbar-field"><label for="mosaic-library">Saved calibration</label><select id="mosaic-library"></select></div>
+            <button id="mosaic-open" type="button">Open calibration</button>
+            <button id="mosaic-save" type="button">Save calibration</button>
+            <button id="mosaic-preview" type="button">Preview draft</button>
+            <button id="mosaic-push" type="button" class="primary">Push Mosaic</button>
+          </div>
+          <p id="mosaic-message" class="notice" role="status"></p>
         </div>
-        <label class="toggle"><input id="mosaic-compensate" type="checkbox" checked> Bezel compensation</label>
-        <div id="mosaic-slots" class="fields"></div>
-        <div class="actions">
-          <button id="mosaic-open" type="button">Open calibration</button>
-          <button id="mosaic-save" type="button">Save calibration</button>
-          <button id="mosaic-preview" type="button">Preview draft</button>
-          <button id="mosaic-push" type="button" class="primary">Push Mosaic</button>
+        <div class="page-grid-row workspace-panels mosaic-workspace">
+          <div class="mosaic-sidebar">
+            <section class="card">
+              <div class="section-header"><h3>Arrangement</h3></div>
+              <div><label for="mosaic-layout">Grid</label><select id="mosaic-layout"></select></div>
+              <label class="toggle"><input id="mosaic-compensate" type="checkbox"> Bezel compensation</label>
+              <div><label for="mosaic-gap">Bezel gap in pixels</label><input id="mosaic-gap" type="number"></div>
+              <p id="mosaic-dimensions" class="display-muted"></p>
+            </section>
+            <section class="card">
+              <div class="section-header"><h3>Tile assignment</h3></div>
+              <div id="mosaic-slots" class="fields"></div>
+            </section>
+          </div>
+          <section class="card mosaic-canvas">
+            <div class="section-header"><h3>Mosaic canvas</h3></div>
+            <div class="mosaic-stage">
+              <p>Preview the draft to see how the canvas spans the assigned displays.</p>
+              <figure id="mosaic-frame" class="mosaic-frame" hidden><img id="mosaic-image" alt="Preview of the draft Mosaic"><div id="mosaic-boxes"></div></figure>
+            </div>
+          </section>
+          <section class="card mosaic-slices">
+            <div class="section-header"><h3>Pushed slices</h3></div>
+            <ul id="mosaic-pushed" class="panels"></ul>
+          </section>
         </div>
-        <p id="mosaic-message" class="notice" role="status"></p>
-        <figure id="mosaic-frame" class="mosaic-frame" hidden><img id="mosaic-image" alt="Preview of the draft Mosaic"><div id="mosaic-boxes"></div></figure>
-        <h3>Pushed slices</h3>
-        <ul id="mosaic-pushed" class="panels"></ul>
       </section>
-      <section class="card telemetry" aria-labelledby="telemetry-title">
-        <div class="section-header">
-          <h2 id="telemetry-title">Live sources</h2>
-          <span id="sample-time"></span>
+      <section class="studio-view page-grid telemetry" data-studio-view="telemetry-title" aria-labelledby="telemetry-title" hidden>
+        <div class="view-heading"><h2 id="telemetry-title" tabindex="-1">Data sources</h2></div>
+        <div class="page-grid-row sources-workspace">
+          <section class="card">
+            <div class="section-header"><h3>Source selection</h3></div>
+            <div class="fields">
+              <div><label for="source-agent">Source host</label><select id="source-agent"><option value="">All hosts</option></select></div>
+              <div><label for="source-choice">Source</label><select id="source-choice"><option value="">All sources</option></select></div>
+            </div>
+            <details id="plugin-settings">
+              <summary>Plugin settings</summary>
+              <div id="plugin-editor"></div>
+              <p id="plugin-message" class="notice" role="status"></p>
+            </details>
+          </section>
+          <section class="card">
+            <div class="section-header"><h3>Live readings</h3><span id="sample-time"></span></div>
+            <dl id="sources" class="sources"></dl>
+            <details id="source-details" hidden>
+              <summary>More sources</summary>
+              <dl id="more-sources" class="sources"></dl>
+            </details>
+          </section>
         </div>
-        <div class="fields">
-          <div><label for="source-agent">Source host</label><select id="source-agent"><option value="">All hosts</option></select></div>
-          <div><label for="source-choice">Source</label><select id="source-choice"><option value="">All sources</option></select></div>
+      </section>
+      <section class="studio-view page-grid settings-view" data-studio-view="settings-title" aria-labelledby="settings-title" hidden>
+        <header class="view-heading">
+          <div>
+            <p class="settings-caption">Preferences save automatically</p>
+            <h2 id="settings-title" tabindex="-1">Settings</h2>
+          </div>
+          <div class="settings-tools">
+            <div class="settings-search-wrap">
+              <label for="settings-search">Find a setting</label>
+              <input id="settings-search" type="search" placeholder="Log, theme, USB…">
+            </div>
+            <button type="button" id="settings-import">Import</button>
+            <button type="button" id="settings-export">Export</button>
+            <input id="settings-file" type="file" accept=".json,application/json" hidden>
+          </div>
+        </header>
+        <p id="settings-status" class="notice" role="status"></p>
+        <div class="settings-layout">
+          <nav id="settings-navigation" aria-label="Settings sections"></nav>
+          <div id="settings-content">
+            <p id="settings-empty" hidden>No settings match your search.</p>
+            <button id="settings-retry" type="button" hidden>Reload settings</button>
+          </div>
         </div>
-        <dl id="sources" class="sources"></dl>
-        <details id="source-details" hidden>
-          <summary>More sources</summary>
-          <dl id="more-sources" class="sources"></dl>
-        </details>
-        <details id="plugin-settings">
-          <summary>Plugin settings</summary>
-          <div id="plugin-editor"></div>
-          <p id="plugin-message" class="notice" role="status"></p>
-        </details>
       </section>
     </div>
   </main>

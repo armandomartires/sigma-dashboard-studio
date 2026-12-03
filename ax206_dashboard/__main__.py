@@ -28,6 +28,10 @@ def main(argv: list[str] | None = None, display: Display | None = None) -> int:
     )
     sub = parser.add_subparsers(dest="command", required=True)
     sub.add_parser("ui", help="open the window that lists and saves panels")
+    overlay = sub.add_parser("overlay", help="offer Windows monitors as dashboard overlay targets")
+    overlay.add_argument("--installation", type=Path, help="use a dedicated overlay pairing directory")
+    overlay.add_argument("--invitation", type=Path, help="pair with a server invitation on first launch")
+    overlay.add_argument("--background", action="store_true", help="start the Windows overlay helper quietly")
     migrate = sub.add_parser("migrate-library", help="export a versioned agent library snapshot")
     migrate.add_argument("--installation", type=Path, required=True, help="directory containing settings and displays")
     migrate.add_argument("--library", type=Path, required=True, help="legacy library directory")
@@ -37,6 +41,14 @@ def main(argv: list[str] | None = None, display: Display | None = None) -> int:
     fill.add_argument("--width", type=int, default=480)
     fill.add_argument("--height", type=int, default=320)
     args = parser.parse_args(argv)
+    if args.command == "overlay":
+        from ax206_dashboard.desktop_overlay import run_overlay
+
+        try:
+            return run_overlay(args.installation, args.invitation, background=args.background)
+        except (OSError, RuntimeError, ValueError) as exc:
+            print(f"Overlay could not start: {exc}", file=sys.stderr)
+            return 1
     if args.command == "migrate-library":
         from ax206_dashboard.compatibility import export_legacy_library
 

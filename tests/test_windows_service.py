@@ -3,6 +3,7 @@
 from contextlib import nullcontext
 from dataclasses import asdict
 import json
+import os
 from pathlib import Path
 import shutil
 from threading import Event, Thread
@@ -18,12 +19,26 @@ from ax206_dashboard.fake import FakeDisplay
 from ax206_dashboard.local_agent import LocalAgent
 from ax206_dashboard.panels import PanelSighting
 from ax206_dashboard.service_data import ServicePaths, read_json, stage_import, write_json
-from ax206_dashboard import service_manage
+from ax206_dashboard import service_manage, windows_service
 from ax206_dashboard.service_runtime import run_service
 from ax206_dashboard.session import SessionStore
 
 
 KEYS = ('port:2:8.1', 'port:2:8.4')
+
+
+def test_native_token_check_rejects_missing_service_sid(monkeypatch):
+    import os
+    import subprocess
+
+    if os.name != 'nt':
+        pytest.skip('Windows access token query.')
+    monkeypatch.setattr(subprocess, 'Popen', lambda *_args, **_kwargs: pytest.fail('A subprocess was started.'))
+    monkeypatch.setattr(windows_service, 'service_sid', lambda: 'S-1-5-80-0-0-0-0-0')
+    identity = windows_service._token_identity()
+    assert identity['account_sid'].startswith('S-1-')
+    assert not identity['service_sid_enabled']
+    assert identity['service_sid'] is None
 
 
 @pytest.mark.parametrize('action', ['browser-access', 'start', 'restart', 'agents', 'agent-invite', 'agent-revoke'])
@@ -127,7 +142,8 @@ def test_service_rehearsal_read_write_and_explicit_probe(installation, tmp_path,
             time.sleep(.02)
         assert report['read_write_check'] and report['agent_id'] == agent_id
         assert report['draft_widgets'] > 0 and report['active_designers'] == []
-        assert report['privileged_sensor_reader'] == 'unavailable in service mode'
+        expected_reader = 'optional protected sensor feed' if os.name == 'nt' else 'unavailable'
+        assert report['privileged_sensor_reader'] == expected_reader
         assert tuple(report['usb']) == keys
         for key in keys:
             assert report['usb'][key] == {'discovered': True, 'written': True, 'released': True}

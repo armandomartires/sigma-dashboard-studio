@@ -25,6 +25,13 @@ ASSETS = {
     '/studio.js': ('studio_page.js', 'text/javascript; charset=utf-8'),
     '/designer.js': ('studio_designer.js', 'text/javascript; charset=utf-8'),
     '/authoring.js': ('studio_authoring.js', 'text/javascript; charset=utf-8'),
+    '/settings.js': ('studio_settings.js', 'text/javascript; charset=utf-8'),
+    '/brand/mark.png': ('brand/mark-dark.png', 'image/png'),
+    **{f'/brand/{name}.svg': (f'brand/icons/{name}.svg', 'image/svg+xml')
+       for name in ('menu', 'monitor', 'edit-pencil', 'frame-select', 'database', 'settings',
+                    'align-left', 'align-center', 'align-right', 'align-top', 'align-middle', 'align-bottom')},
+    **{f'/fonts/{name}.ttf': (f'fonts/{name}.ttf', 'font/ttf')
+       for name in ('Rajdhani-SemiBold', 'ShareTechMono-Regular', 'Orbitron-Medium')},
 }
 TOKEN = re.compile(r'[A-Za-z0-9_-]{43}\Z')
 COMMAND_ID = re.compile(r'[A-Za-z0-9_-]{16,80}\Z')
@@ -50,16 +57,17 @@ class StudioServer(ThreadingHTTPServer):
     request_queue_size = 16
     daemon_threads = True
 
-    def __init__(self, api, access_code, port, *, pairing=None):
+    def __init__(self, api, access_code, port, *, pairing=None, settings=None):
         self.api = api
         self.pairing = pairing
+        self.settings = settings
         self.access_code = access_code
         self.sessions = OrderedDict()
         self.session_lock = Lock()
         self.slots = BoundedSemaphore(16)
         self.previews = BoundedSemaphore(2)
         self.weather_searches = BoundedSemaphore(1)
-        self.assets = {url: (Path(__file__).with_name(file).read_bytes(), mime)
+        self.assets = {url: ((Path(__file__).parent / file).read_bytes(), mime)
                        for url, (file, mime) in ASSETS.items()}
         super().__init__(('127.0.0.1', port), StudioHandler)
         self.host = f'127.0.0.1:{self.server_port}'
@@ -192,6 +200,26 @@ class StudioHandler(BaseHTTPRequestHandler):
         server.authorize(authorization[0] if len(authorization) == 1 else '')
         api = server.api
         resource = path.path[len(API) + 1:]
+        settings = server.settings
+        if settings is not None:
+            if resource in ('settings/startup', 'settings/presence'):
+                if settings.desktop is None:
+                    raise StudioError(503, 'desktop_unavailable', 'The Windows tray connection is unavailable.')
+                if resource == 'settings/startup':
+                    return self.send(200, settings.desktop.startup(self.body() if self.command == 'POST' else None))
+                if self.command == 'POST':
+                    return self.send(200, settings.desktop.presence(self.body()))
+            if resource == 'settings' and self.command == 'POST':
+                return self.send(200, settings.update(self.body()))
+            if self.command == 'GET':
+                if resource == 'settings':
+                    return self.send(200, settings.snapshot())
+                if resource == 'settings/export':
+                    return self.send(200, settings.export())
+                if resource == 'settings/about':
+                    return self.send(200, settings.about())
+                if resource == 'settings/log':
+                    return self.send(200, settings.tail())
         if resource in ('agents', 'agent-invitations', 'agent-revoke'):
             if server.pairing is None:
                 raise StudioError(503, 'pairing_disabled', 'The encrypted agent listener is not enabled.')
@@ -202,7 +230,9 @@ class StudioHandler(BaseHTTPRequestHandler):
             if self.command == 'POST' and resource == 'agent-revoke':
                 return self.send(200, server.pairing.revoke(self.body().get('agent_id')))
             raise StudioError(404, 'not_found', 'This pairing resource does not exist.')
-        if self.command == 'POST' and resource in ('push', 'stop', 'push-draft', 'push-mosaic', 'retry-slice'):
+        if self.command == 'POST' and resource in ('push', 'stop', 'push-draft', 'push-mosaic', 'retry-slice',
+                                                   'remove-display', 'configure-display', 'identify-display',
+                                                   'add-screen-overlay', 'configure-screen-overlay'):
             key = self.headers.get('Idempotency-Key', '')
             if not COMMAND_ID.fullmatch(key):
                 raise StudioError(400, 'invalid_command_key', 'Provide a unique Idempotency-Key for each action.')
@@ -218,6 +248,8 @@ class StudioHandler(BaseHTTPRequestHandler):
             return self.send(200, pixels, 'image/png')
         if self.command == 'POST' and resource == 'library/mosaics':
             return self.send(200, api.mosaic.save(self.body()))
+        if self.command == 'POST' and resource == 'mosaic/geometry':
+            return self.send(200, api.mosaic.draft_geometry(self.body()))
         if self.command == 'POST' and resource == 'library/canvases':
             request = self.body(CANVAS_BODY_LIMIT)
             saved = api.authoring_library.save(request)
@@ -249,7 +281,10 @@ class StudioHandler(BaseHTTPRequestHandler):
                 return self.send(200, api.plugins.snapshot())
             if resource == 'library/mosaics':
                 return self.send(200, api.mosaic.snapshot())
+            if resource == 'mosaic/layouts':
+                return self.send(200, api.mosaic.layouts())
             if resource == 'weather/places':
+                client = api.plugins.weather_search_client() if settings is not None else WeatherClient()
                 city = query.get('query', [''])[0]
                 country = query.get('country_code', [''])[0].upper()
                 if not 2 <= len(city.strip()) <= 100 or country and not re.fullmatch(r'[A-Z]{2}', country):
@@ -257,7 +292,7 @@ class StudioHandler(BaseHTTPRequestHandler):
                 if not server.weather_searches.acquire(blocking=False):
                     raise StudioError(503, 'weather_search_busy', 'A city search is in progress. Try again.')
                 try:
-                    places = WeatherClient().search(city, country)
+                    places = client.search(city, country)
                 except (OSError, ValueError) as exc:
                     raise StudioError(502, 'weather_search_failed', 'The city search did not return a result. Try again.') from exc
                 finally:
@@ -268,12 +303,14 @@ class StudioHandler(BaseHTTPRequestHandler):
                 if not re.fullmatch(r'[0-9]{1,16}', after):
                     raise StudioError(400, 'invalid_cursor', 'Use a nonnegative event cursor.')
                 return self.send(200, api.changes(query.get('epoch', [''])[0], int(after)))
-            if resource == 'preview':
+            if resource in ('preview', 'display-preview'):
                 if not server.previews.acquire(blocking=False):
                     raise StudioError(503, 'preview_busy', 'Preview rendering is busy. Try again.')
                 try:
-                    pixels = api.preview(query.get('design_id', [''])[0], query.get('device_key', [''])[0],
-                                         query.get('agent_id', [None])[0], query.get('driver', [None])[0])
+                    reference = (query.get('device_key', [''])[0], query.get('agent_id', [None])[0],
+                                 query.get('driver', [None])[0])
+                    pixels = (api.display_preview(*reference) if resource == 'display-preview'
+                              else api.preview(query.get('design_id', [''])[0], *reference))
                 finally:
                     server.previews.release()
                 return self.send(200, pixels, 'image/png')

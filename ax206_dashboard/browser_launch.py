@@ -5,11 +5,15 @@ import ctypes as ct
 from ctypes import wintypes as wt
 from http.client import HTTPConnection, HTTPException
 import os
+from pathlib import Path
+import subprocess
 import sys
+from time import monotonic, sleep
 
 from ax206_dashboard.service_data import PRODUCT, read_json
 from ax206_dashboard.service_manage import _known_folder, _service
 from ax206_dashboard.windows_service import RUNNING, ServiceStatus
+from ax206_dashboard.sensor_setup import kernel_api
 
 
 class ServiceProcessStatus(ServiceStatus):
@@ -46,7 +50,10 @@ def browser_url():
     try:
         connection.request('GET', '/')
         response = connection.getresponse()
-        available = response.status == 200 and b'<title>AX206 Studio</title>' in response.read(4096)
+        head = response.read(4096)
+        available = response.status == 200 and any(
+            title in head for title in (b'<title>AX206 Studio</title>', b'<title>AX206 Dashboard Studio</title>')
+        )
     except (OSError, HTTPException) as exc:
         raise OSError('The installed Browser Studio listener is unavailable.') from exc
     finally:
@@ -56,6 +63,57 @@ def browser_url():
     return f'http://127.0.0.1:{port}/'
 
 
+def open_studio(section=''):
+    os.startfile(browser_url() + section)
+
+
+def tray_folder():
+    return Path(os.environ['LOCALAPPDATA']) / 'SigmaRecon' / 'AX206 Service Tray'
+
+
+def desktop_preferences():
+    try:
+        pid = service_pid()
+        root = _known_folder('62ab5d82-fdc1-4dc3-a9dd-070d1d495d97') / PRODUCT / 'discovery'
+        record = read_json(root / 'general.json')
+    except (OSError, ValueError):
+        return None
+    if (isinstance(record, dict) and record.get('version') == 1 and record.get('pid') == pid
+            and all(type(record.get(key)) is bool for key in ('start_minimized', 'keep_in_tray'))
+            and type(record.get('browser_until')) in (int, float)):
+        return record
+    return None
+
+
+def wait_for_tray(timeout=4):
+    deadline = monotonic() + timeout
+    kernel = kernel_api()
+    kernel.OpenProcess.argtypes = (wt.DWORD, wt.BOOL, wt.DWORD)
+    kernel.OpenProcess.restype = wt.HANDLE
+    while monotonic() < deadline:
+        try:
+            pid = read_json(tray_folder() / 'ready.json')['pid']
+            if type(pid) is int and 0 < pid < 2**32:
+                process = kernel.OpenProcess(0x00100000, False, pid)  # SYNCHRONIZE
+                if process:
+                    try:
+                        if kernel.WaitForSingleObject(process, 0) == 258:  # WAIT_TIMEOUT
+                            return True
+                    finally:
+                        kernel.CloseHandle(process)
+        except (OSError, ValueError, KeyError, TypeError):
+            pass
+        sleep(.1)
+    return False
+
+
+def start_tray():
+    python = Path(sys.executable)
+    windowed = python.with_name('pythonw.exe')
+    subprocess.Popen([str(windowed if windowed.is_file() else python), '-m', 'ax206_dashboard.service_tray'],
+                     cwd=Path(__file__).resolve().parent.parent, creationflags=subprocess.CREATE_NO_WINDOW)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--print-url', action='store_true', help='show the active loopback address')
@@ -63,11 +121,17 @@ def main():
     try:
         if os.name != 'nt':
             raise OSError('The Browser Studio launcher requires Windows.')
-        url = browser_url()
         if args.print_url:
-            print(url)
+            print(browser_url())
         else:
-            os.startfile(url)
+            try:
+                preferences = desktop_preferences()
+                start_tray()
+                if preferences and preferences['start_minimized'] and wait_for_tray():
+                    return 0
+            except OSError as exc:
+                print(f'Browser Studio tray: {exc}', file=sys.stderr)
+            open_studio()
         return 0
     except OSError as exc:
         print(f'Browser Studio: {exc}', file=sys.stderr)

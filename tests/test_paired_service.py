@@ -3,6 +3,7 @@
 from contextlib import ExitStack
 from dataclasses import asdict
 from datetime import datetime, timezone
+from errno import EADDRNOTAVAIL
 from pathlib import Path
 from secrets import token_urlsafe
 import socket
@@ -11,6 +12,7 @@ import time
 from urllib.parse import urlencode
 from uuid import uuid4
 
+from ax206_dashboard import agent_transport, service_runtime
 from ax206_dashboard.agent_output import AgentOutput
 from ax206_dashboard.agent_transport import AgentClient
 from ax206_dashboard.compatibility import SourceRef
@@ -21,6 +23,62 @@ from ax206_dashboard.panels import PanelSighting
 from ax206_dashboard.service_data import read_json, write_json
 from test_pairing import certificate
 from test_studio_api import KEYS, eventually, service, stage, write_count
+
+
+def test_listener_retries_after_address_becomes_available(stage, certificate, monkeypatch):
+    output, config, _ = stage
+    cert, key = certificate
+    with socket.socket() as probe:
+        probe.bind(('127.0.0.1', 0))
+        port = probe.getsockname()[1]
+    write_json(config, {**read_json(config), 'pairing': {
+        'host': '127.0.0.1', 'port': port, 'certificate': str(cert), 'key': str(key)}})
+    network_ready = Event()
+    authorities = []
+    real_server = agent_transport.AgentServer
+
+    def open_server(authority, *args):
+        authorities.append(authority)
+        if not network_ready.is_set():
+            raise OSError(EADDRNOTAVAIL, 'Configured address is still starting')
+        return real_server(authority, *args)
+
+    monkeypatch.setattr(agent_transport, 'AgentServer', open_server)
+    monkeypatch.setattr(service_runtime, 'PAIRING_RETRY_SECONDS', .1)
+    with service(stage) as (browser, code, _, devices):
+        browser.unlock(code)
+        report_path = output / 'state/service-verification.json'
+        original = read_json(report_path)
+        assert original['pairing']['state'] == 'retrying'
+        assert browser.call('/api/v1/agent-invitations', 'POST', {})[0] == 503
+        for panel in browser.get('status')['panels']:
+            current = browser.get('status')
+            result = browser.call('/api/v1/push', 'POST', {
+                'epoch': current['epoch'], 'revision': current['revision'], 'display_ref': panel['display_ref'],
+                'design_id': browser.get('designs')['designs'][0]['id']}, {'Idempotency-Key': str(uuid4())})
+            assert result[0] == 200
+        eventually(lambda: all(write_count(devices, key) > 0 for key in KEYS))
+        state = browser.get('status')
+        network_ready.set()
+        eventually(lambda: read_json(report_path)['pairing']['state'] == 'listening')
+        recovered = read_json(report_path)
+        assert recovered['started_utc'] == original['started_utc']
+        assert recovered['pairing']['retry_count'] >= 1
+        assert len(set(authorities)) == 1
+        code, invitation = browser.call('/api/v1/agent-invitations', 'POST', {})
+        assert code == 201
+        peer = AgentClient(f'https://localhost:{port}', cert.read_text(), invitation['engine_id'])
+        body = {'agent_id': str(uuid4()), 'hostname': 'Overlay recovery test', 'versions': [1],
+                'credential': token_urlsafe(32), 'invitation': invitation['invitation'], 'features': ['output']}
+        peer.call('enroll', body)
+        session = peer.call('connect', body)['session']
+        peer.call('outputs', {'agent_id': body['agent_id'], 'outputs': [], 'overlay_monitors': {
+            'Display 1 [recovery]': {'enabled': False, 'corner': 'Top right', 'size': 100, 'transparency': 0}}}, session)
+        monitor = eventually(lambda: browser.get('status')['overlay_monitors'])
+        assert monitor[0]['device_key'] == 'Display 1 [recovery]'
+        after = browser.get('status')
+        assert (after['epoch'], after['revision']) == (state['epoch'], state['revision'])
+        eventually(lambda: all(write_count(devices, key) >= 2 for key in KEYS))
 
 
 def test_mixed_sources_remote_panels_slow_driver_and_offline_stop(stage, certificate):
@@ -122,6 +180,12 @@ def test_mixed_sources_remote_panels_slow_driver_and_offline_stop(stage, certifi
             current = browser.get('status')
             assert browser.call('/api/v1/stop', 'POST', {name: current[name] for name in ('epoch', 'revision')},
                                 {'Idempotency-Key': str(uuid4())})[0] == 200
+            current = browser.get('status')
+            removed = remote[0]['display_ref']
+            assert browser.call('/api/v1/remove-display', 'POST', {
+                'epoch': current['epoch'], 'revision': current['revision'], 'display_ref': removed,
+            }, {'Idempotency-Key': str(uuid4())})[0] == 200
+            assert len(browser.get('status')['panels']) == 3
         traffic = read_json(output / 'state/service-verification.json')['pairing_traffic']
         assert traffic['frames_returned'] >= 2
         assert traffic['encoded_frame_bytes'] >= 2 * 409600
@@ -133,12 +197,14 @@ def test_mixed_sources_remote_panels_slow_driver_and_offline_stop(stage, certifi
         # Restart preserves remote identities but cannot restore output stopped offline.
         with service(stage) as (browser, code, _attached, _local_devices):
             browser.unlock(code)
-            assert len(browser.get('status')['panels']) == 4
+            assert len(browser.get('status')['panels']) == 3
             assert not any(row['assignment'] for row in browser.get('status')['panels'])
             session = sender.call('connect', output_body)['session']
             restored = AgentOutput(sender, session, native(output_body['agent_id']))
             try:
+                # The agent advertises both outputs again after reconnecting.
                 time.sleep(.3)
+                assert removed not in [row['display_ref'] for row in browser.get('status')['panels']]
                 assert not any(panel.events for panel in sink.values() if getattr(panel, '_open', False))
             finally:
                 restored.close()

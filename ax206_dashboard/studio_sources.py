@@ -6,6 +6,7 @@ from threading import Lock
 from ax206_dashboard.plugins import PluginLibrary
 from ax206_dashboard.protocol_error import StudioError
 from ax206_dashboard.studio_library import require_revision, revision
+from ax206_dashboard.weather import WeatherClient
 
 
 def active_fields(plugins):
@@ -22,6 +23,27 @@ class StudioSources:
         self.catalog = self.static_catalog(plugins)
         self.lock = Lock()
         self.discovery = ()
+        self.allow_remote = True
+        self.proxy_mode = 'system'
+        self.weather_clients = {'system': WeatherClient(), 'none': WeatherClient(use_proxy=False)}
+
+    def _configure_weather(self, plugins):
+        self.sampler.weather.configure({
+            **plugins.weather,
+            'enabled': self.allow_remote and plugins.view('weather').enabled and plugins.weather['enabled'],
+        }, client=self.weather_clients[self.proxy_mode])
+
+    def set_network_preferences(self, allow_remote, proxy_mode):
+        with self.lock:
+            self.allow_remote = allow_remote
+            self.proxy_mode = proxy_mode
+            self._configure_weather(self.plugins)
+
+    def weather_search_client(self):
+        with self.lock:
+            if not self.allow_remote:
+                raise StudioError(403, 'remote_sources_disabled', 'Enable remote API sources in Settings to search for weather locations.')
+            return self.weather_clients[self.proxy_mode]
 
     def discover(self):
         # A plugin save may wait for the sampler. It must not delay output.
@@ -79,8 +101,7 @@ class StudioSources:
                 raise StudioError(400, 'invalid_plugin_settings', error)
             fields = active_fields(candidate)
             self.sampler.configure(fields)
-            self.sampler.weather.configure({**candidate.weather,
-                                            'enabled': candidate.view('weather').enabled and candidate.weather['enabled']})
+            self._configure_weather(candidate)
             self.fields = fields
             self.catalog = self.static_catalog(candidate)
             self.plugins = candidate

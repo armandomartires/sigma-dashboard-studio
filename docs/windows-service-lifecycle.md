@@ -68,10 +68,12 @@ before a forced process exit releases device handles.
 
 After reaching Running, inspect `status` from the elevated shell. Confirm
 `account_sid` is `S-1-5-19`, `service_sid_enabled` is true and
-`read_write_check` is true. Those values come from the service process,
-which loads the imported data, replaces a throwaway layout file, and
-writes the report in `state\service-verification.json`. Verify the expected
-draft, display and active assignment counts. Check the engine log and
+`read_write_check` is true. The service reads the account SID directly from
+its Windows access token and checks for enabled membership in the dedicated
+service SID. The paired output listener uses the same account SID query for
+its credential permissions. The engine loads the imported data, replaces a
+throwaway layout file, and writes the report in `state\service-verification.json`.
+Verify the expected draft, display and active assignment counts. Check the engine log and
 Application events from source `AX206DashboardEngine`.
 
 With the desktop engine closed, choose one calibrated saved key. Then repeat

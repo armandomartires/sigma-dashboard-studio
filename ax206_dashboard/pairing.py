@@ -10,12 +10,10 @@ import os
 from pathlib import Path
 import re
 from secrets import compare_digest, token_urlsafe
-import subprocess
 from threading import RLock
 import time
 from uuid import UUID
 
-from ax206_dashboard.service_names import SERVICE_NAME
 from ax206_dashboard.state_json import read_json, write_json
 from ax206_dashboard.protocol_error import StudioError
 
@@ -32,16 +30,13 @@ def private_directory(path):
     if path.is_symlink() or path.resolve() != path:
         raise ValueError('Credential directories must not contain links.')
     if os.name == 'nt':
-        system = Path(os.environ['SystemRoot']) / 'System32'
-        identity = subprocess.run([str(system / 'whoami.exe'), '/user', '/fo', 'csv', '/nh'],
-                                  check=True, capture_output=True, text=True, timeout=10)
-        sid = re.search(r'S-1-5-[0-9-]+', identity.stdout)
-        if sid is None:
-            raise ValueError('Cannot identify the credential owner.')
+        from ax206_dashboard.windows_service import current_account_sid, service_sid
+
+        account_sid = current_account_sid()
         # Do not widen the service's private state to every LocalService process.
-        owner = f'NT SERVICE\\{SERVICE_NAME}' if sid[0] == 'S-1-5-19' else f'*{sid[0]}'
+        owner = service_sid() if account_sid == 'S-1-5-19' else account_sid
         _windows_private(path, owner)
-        for name in ('credential.json', 'agents.json', 'invitation.json', 'outputs.json'):
+        for name in ('credential.json', 'agents.json', 'invitation.json', 'outputs.json', 'overlay-monitors.json'):
             child = path / name
             if child.exists():
                 if child.is_symlink() or child.resolve() != child:
@@ -52,33 +47,13 @@ def private_directory(path):
     return path
 
 
-def _windows_private(path, owner):
+def _windows_private(path, sid):
     """Replace the DACL, including explicit grants left by an earlier owner."""
     import ctypes as ct
     from ctypes import wintypes as wt
 
     api = ct.WinDLL('advapi32', use_last_error=True)
     kernel = ct.WinDLL('kernel32', use_last_error=True)
-    if owner.startswith('*'):
-        sid = owner[1:]
-    else:
-        size, domain_size, kind = wt.DWORD(), wt.DWORD(), wt.DWORD()
-        api.LookupAccountNameW.argtypes = (wt.LPCWSTR, wt.LPCWSTR, wt.LPVOID, ct.POINTER(wt.DWORD),
-                                         wt.LPWSTR, ct.POINTER(wt.DWORD), ct.POINTER(wt.DWORD))
-        api.LookupAccountNameW(None, owner, None, ct.byref(size), None, ct.byref(domain_size), ct.byref(kind))
-        buffer, domain = ct.create_string_buffer(size.value), ct.create_unicode_buffer(domain_size.value)
-        if not api.LookupAccountNameW(None, owner, buffer, ct.byref(size), domain,
-                                      ct.byref(domain_size), ct.byref(kind)):
-            raise ct.WinError(ct.get_last_error())
-        text = wt.LPWSTR()
-        api.ConvertSidToStringSidW.argtypes = (wt.LPVOID, ct.POINTER(wt.LPWSTR))
-        kernel.LocalFree.argtypes = (wt.LPVOID,)
-        if not api.ConvertSidToStringSidW(buffer, ct.byref(text)):
-            raise ct.WinError(ct.get_last_error())
-        try:
-            sid = text.value
-        finally:
-            kernel.LocalFree(ct.cast(text, wt.LPVOID))
     flags = 'OICI' if path.is_dir() else ''
     # LocalService is shared by unrelated services. An OWNER RIGHTS ACE
     # suppresses its implicit WRITE_DAC; the dedicated service SID still has FA.
@@ -265,11 +240,20 @@ class PairingAuthority:
             if 'output' not in self.permissions.get(agent_id, ()):
                 raise StudioError(403, 'capability_required', 'Connect with output permission first.')
             if action == 'outputs':
+                from ax206_dashboard.screen_overlay import OVERLAY_VERSION, overlay_settings_for_version
+
+                requested_version = body.get('overlay_version')
+                version = min(OVERLAY_VERSION, requested_version) if type(requested_version) is int and requested_version >= 1 else 1
                 try:
-                    self.outputs.advertise(agent_id, body.get('outputs'))
+                    overlays = self.outputs.advertise(agent_id, body.get('outputs'), body.get('overlay_monitors'),
+                                                      overlay_version=version)
                 except ValueError as exc:
                     raise StudioError(400, 'invalid_outputs', str(exc)) from exc
                 result = {'advertised': True}
+                if overlays is not None:
+                    result['overlay_version'] = OVERLAY_VERSION
+                    result['overlays'] = {key: None if value is None else overlay_settings_for_version(value, version)
+                                          for key, value in overlays.items()}
             else:
                 method = {'frame-poll': self.outputs.poll, 'frame-claim': self.outputs.claim,
                           'frame-result': self.outputs.acknowledge}[action]

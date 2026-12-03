@@ -58,6 +58,7 @@ def paint_single(
     backlight: int = 100,
     banding: bool = False,
     tag: str = "art",
+    design_size: tuple[int, int] = (DESIGN_W, DESIGN_H),
 ) -> list[dict]:
     """Draw one 480×320 example board. Returns hit boxes in canvas pixels."""
 
@@ -69,7 +70,7 @@ def paint_single(
         _bands(canvas, x, y, width, height, tag)
     boxes = []
     for widget in widgets:
-        box = _widget(canvas, x, y, width, height, widget, backlight, selected == widget["id"], tag)
+        box = _widget(canvas, x, y, width, height, widget, backlight, selected == widget["id"], tag, design_size)
         boxes.append(box)
     return boxes
 
@@ -98,9 +99,9 @@ def _bands(canvas, x, y, width, height, tag) -> None:
         canvas.create_rectangle(x, top, x + width, min(top + band, y + height), fill="#000000", stipple="gray50", outline="", tags=tag)
 
 
-def _widget(canvas, ox, oy, width, height, widget, backlight, selected, tag) -> dict:
-    sx = width / DESIGN_W
-    sy = height / DESIGN_H
+def _widget(canvas, ox, oy, width, height, widget, backlight, selected, tag, design_size=(DESIGN_W, DESIGN_H)) -> dict:
+    sx = width / design_size[0]
+    sy = height / design_size[1]
     x = ox + widget["x"] * sx
     y = oy + widget["y"] * sy
     w = widget["w"] * sx

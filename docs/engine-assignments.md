@@ -23,6 +23,18 @@ missing panel or a changed key never silently inherits the older assignment.
 Push to explicitly assign a replacement. The Mosaic stores its pushed
 arrangement, bezel settings and exclusions independently of the draft.
 
+The browser service stores per-device Backlight and Orientation overrides in
+the same atomic state document as the output assignments. Overrides are keyed
+by the local display's device key and survive Stop and service restart.
+When a setting returns to its catalog value, the corresponding override is
+cleared. The engine applies the setting to the scheduled output and keeps the
+assigned widgets and Mosaic geometry.
+
+Browser Identify uses the display session's last acknowledged frame. The
+scheduler reserves the selected device for a temporary white frame and its
+restore, then resumes normal output. Identify has no effect on the persisted
+assignment state or revision.
+
 ## Restart Agent
 
 **Restart Agent** in the Studio header releases the local adapter and creates

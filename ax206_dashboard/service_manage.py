@@ -290,7 +290,7 @@ def _stop():
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('action', choices=('install', 'start', 'stop', 'restart', 'delayed-start',
+    parser.add_argument('action', choices=('install', 'start', 'stop', 'restart', 'delayed-start', 'manual-start',
                                            'probe', 'status', 'browser-access', 'uninstall',
                                            'agent-invite', 'agents', 'agent-revoke'))
     parser.add_argument('--package', type=Path, default=Path(sys.executable).parent.parent)
@@ -367,6 +367,8 @@ def main():
             if ServicePaths.load(config).verify_keys:
                 raise ValueError('Clear probe panels before enabling delayed startup.')
             _sc('config', 'start=', 'delayed-auto')
+        elif args.action == 'manual-start':
+            _sc('config', 'start=', 'demand')
         elif args.action == 'stop':
             _stop()
         else:

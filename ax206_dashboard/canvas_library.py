@@ -8,6 +8,7 @@ import uuid
 import tempfile
 
 from ax206_dashboard.session import clean_widgets
+from ax206_dashboard.screen_overlay import valid_canvas_size
 from ax206_dashboard.state_json import write_json
 
 TEMPLATES = Path(__file__).with_name('templates')
@@ -20,11 +21,12 @@ def canvas_document(raw):
     name = raw.get('name')
     if not isinstance(name, str) or not name.strip() or len(name) > 120:
         raise ValueError('Canvas name must contain 1–120 characters.')
-    if raw.get('size') != [480, 320]:
-        raise ValueError('This canvas requires a different display size.')
+    size = raw.get('size')
+    if not valid_canvas_size(size):
+        raise ValueError('Choose valid canvas dimensions.')
     widgets = clean_widgets(raw.get('widgets'))
     zoom = raw.get('zoom', 125)
-    if isinstance(zoom, bool) or zoom not in (100, 125, 150, 200):
+    if isinstance(zoom, bool) or zoom not in (0, 25, 50, 75, 100, 125, 150, 200):
         raise ValueError('Invalid canvas zoom.')
     for key in ('grid', 'snap', 'guides'):
         if not isinstance(raw.get(key, True), bool):
@@ -32,7 +34,7 @@ def canvas_document(raw):
     selected = raw.get('selected')
     if not isinstance(selected, str) or selected not in {item['id'] for item in widgets}:
         selected = widgets[0]['id'] if widgets else None
-    return {'format': 'ax206-canvas', 'version': 1, 'name': name.strip(), 'size': [480, 320],
+    return {'format': 'ax206-canvas', 'version': 1, 'name': name.strip(), 'size': list(size),
             'widgets': widgets, 'zoom': zoom, 'grid': raw.get('grid', True),
             'snap': raw.get('snap', True), 'guides': raw.get('guides', True), 'selected': selected}
 

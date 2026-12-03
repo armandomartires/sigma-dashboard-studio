@@ -75,7 +75,19 @@ def test_invalid_files_are_skipped_and_failed_save_preserves_previous_file(tmp_p
     assert entry.path.read_bytes() == before
 
 
-@pytest.mark.parametrize('field,value', [('version', 2), ('size', [320, 480]), ('widgets', [{}]), ('grid', 'yes')])
+def test_overlay_canvas_dimensions_and_coordinates_round_trip(tmp_path):
+    library = CanvasLibrary(tmp_path)
+    data = document('Lift dashboard')
+    data['size'] = [517, 1440]
+    data['zoom'] = 50
+    data['widgets'][0]['y'] = 1200
+    loaded = library.read(library.save(data))
+    assert loaded['size'] == [517, 1440]
+    assert loaded['zoom'] == 50
+    assert loaded['widgets'][0]['y'] == 1200
+
+
+@pytest.mark.parametrize('field,value', [('version', 2), ('size', [0, 480]), ('widgets', [{}]), ('grid', 'yes')])
 def test_invalid_canvas_is_rejected_without_writing(tmp_path, field, value):
     data = document()
     data[field] = value

@@ -2,10 +2,12 @@
 
 from contextlib import contextmanager, nullcontext
 from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime
 from http.client import HTTPConnection
 from io import BytesIO
 import json
 from pathlib import Path
+import re
 import shutil
 import socket
 from threading import Event, Thread
@@ -17,10 +19,12 @@ import pytest
 from PIL import Image
 
 from ax206_dashboard.compatibility import local_agent_id
+from ax206_dashboard.display_power import DisplayPower
 from ax206_dashboard.driver import DisplaySessions
 from ax206_dashboard.fake import FakeDisplay
 from ax206_dashboard.local_agent import LocalAgent
 from ax206_dashboard.panels import PanelSighting
+from ax206_dashboard.packets import solid_rgb565
 from ax206_dashboard.render import frame_image
 from ax206_dashboard.service_data import read_json, stage_import, write_json
 from ax206_dashboard.service_runtime import run_service
@@ -100,7 +104,7 @@ def stage(tmp_path):
 
 
 @contextmanager
-def service(stage, display_factory=FakeDisplay):
+def service(stage, display_factory=FakeDisplay, *, display_power=None):
     output, config, _port = stage
     ready, stopped = Event(), Event()
     attached = set(KEYS)
@@ -119,7 +123,7 @@ def service(stage, display_factory=FakeDisplay):
     def start():
         try:
             run_service(config, stopped, ready.set, identity={'fake': True}, ownership=nullcontext,
-                        agent_factory=factory, enable_browser=True)
+                        agent_factory=factory, enable_browser=True, display_power=display_power)
         except Exception as exc:
             errors.append(exc)
             ready.set()
@@ -143,10 +147,162 @@ def write_count(devices, key):
     return sum(isinstance(event, tuple) and event[0] == 'frame' for event in panel.events) if panel else 0
 
 
+def test_browser_settings_validate_persist_and_scope_changes(stage):
+    root, _, _ = stage
+    assignments = root / 'library/layouts/assignments.json'
+    desktop_settings = root / 'state/settings.json'
+    desktop_before = desktop_settings.read_bytes()
+    with service(stage) as (browser, code, _, _):
+        assert browser.call('/api/v1/settings')[0] == 401
+        assert browser.call('/api/v1/settings/log')[0] == 401
+        browser.unlock(code)
+        settings = browser.get('settings')
+        before = assignments.read_bytes()
+
+        def update(action, **fields):
+            return browser.call('/api/v1/settings', 'POST', {'action': action, 'revision': settings['revision'], **fields})
+
+        assert update('save', changes={'theme': 'invalid'})[0] == 400
+        assert update('save', changes={'log_folder': '../../secret'})[0] == 400
+        assert update('save', changes={'access_token': 'fixture'})[0] == 400
+        assert update('save', changes={'proxy_mode': 'manual'})[0] == 400
+        assert update('save', changes={'logging_level': 'TRACE'})[0] == 400
+        status, saved = update('save', changes={'theme': 'light', 'allow_remote_sources': False,
+                                               'restore_dashboards': False, 'max_file_mb': 20, 'proxy_mode': 'none'})
+        assert status == 200 and saved['preferences']['theme'] == 'light'
+        assert update('save', changes={'theme': 'dark'})[0] == 409
+        settings = saved
+        assert browser.call('/api/v1/weather/places?query=Paris')[0] == 403
+        exported = browser.get('settings/export')
+        assert 'log_folder' not in exported['preferences'] and 'access_token' not in exported['preferences']
+        assert browser.get('settings/log')['name'] == 'ax206-engine.log'
+        assert browser.get('settings/about')['facts']['version']
+        status, settings = update('reset', section='appearance')
+        assert status == 200 and settings['preferences']['theme'] == 'dark'
+        assert settings['preferences']['allow_remote_sources'] is False
+        status, settings = update('import', document=exported)
+        assert status == 200 and settings['preferences']['theme'] == 'light'
+        assert assignments.read_bytes() == before
+        assert desktop_settings.read_bytes() == desktop_before
+
+    with service(stage) as (browser, code, _, _):
+        browser.unlock(code)
+        assert browser.get('settings')['preferences'] == exported['preferences']
+        assert read_json(root / 'state/service-verification.json')['restore_assignments'] is False
+
+
+def test_unchanged_frame_setting_preserves_last_physical_write(stage, monkeypatch):
+    from ax206_dashboard import driver
+
+    now = [0]
+    monkeypatch.setattr(driver, 'monotonic', lambda: now[0])
+    with service(stage) as (browser, code, _, devices):
+        browser.unlock(code)
+        settings = browser.get('settings')
+        assert browser.call('/api/v1/settings', 'POST', {
+            'revision': settings['revision'], 'action': 'save', 'changes': {'changed_frames_only': True},
+        })[0] == 200
+        state = browser.get('status')
+        panel = state['panels'][0]
+        key = panel['display_ref']['device_key']
+        assert browser.call('/api/v1/push-draft', 'POST', {
+            'epoch': state['epoch'], 'revision': state['revision'], 'display_ref': panel['display_ref'],
+            'document': {'format': 'ax206-canvas', 'version': 1, 'name': 'Static frame',
+                         'size': [480, 320], 'widgets': []},
+        }, {'Idempotency-Key': str(uuid4())})[0] == 200
+
+        def last_write():
+            return next(row['last_write'] for row in browser.get('status')['panels']
+                        if row['display_ref']['device_key'] == key)
+
+        first = eventually(last_write)
+        time.sleep(1.2)
+        assert last_write() == first and write_count(devices, key) == 1
+        now[0] = 5
+        eventually(lambda: last_write() != first)
+        assert write_count(devices, key) == 2
+
+
+def test_display_power_settings_apply_to_running_service(stage):
+    wall = [datetime(2026, 12, 1, 21)]
+    power = DisplayPower(local_time=lambda: wall[0], idle_seconds=lambda: 65, native_sleep=True)
+    with service(stage, display_power=power) as (browser, code, _, _):
+        browser.unlock(code)
+        settings = browser.get('settings')
+        assert settings['preferences']['dim_after_minutes'] == 0
+        assert settings['preferences']['sleep_behavior'] == 'keep'
+        status, saved = browser.call('/api/v1/settings', 'POST', {
+            'revision': settings['revision'], 'action': 'save',
+            'changes': {'dim_after_minutes': 1, 'sleep_behavior': 'off', 'night_schedule': True},
+        })
+        assert status == 200 and saved['preferences']['night_schedule']
+
+        def mode():
+            return browser.get('status')['display_power']['mode']
+
+        eventually(lambda: mode() == 'idle')
+        wall[0] = wall[0].replace(hour=23)
+        eventually(lambda: mode() == 'night')
+        power.set_sleeping(True)
+        eventually(lambda: mode() == 'sleep-off')
+        power.set_sleeping(False)
+        eventually(lambda: mode() == 'night')
+
+
+def test_general_library_switch_keeps_canonical_assignments(stage):
+    root, _, _ = stage
+    assignments = root / 'library/layouts/assignments.json'
+    with service(stage) as (browser, code, _, devices):
+        browser.unlock(code)
+        document = {'format': 'ax206-canvas', 'version': 1, 'name': 'Library switch',
+                    'size': [480, 320], 'widgets': []}
+        for key in KEYS:
+            current = browser.get('status')
+            panel = next(row for row in current['panels'] if row['display_ref']['device_key'] == key)
+            assert browser.call('/api/v1/push-draft', 'POST', {
+                'epoch': current['epoch'], 'revision': current['revision'], 'display_ref': panel['display_ref'],
+                'document': document,
+            }, {'Idempotency-Key': str(uuid4())})[0] == 200
+        eventually(lambda: all(write_count(devices, key) > 0 for key in KEYS))
+        original = assignments.read_bytes()
+        settings = browser.get('settings')
+        before = browser.get('library/canvases')['canvases']
+        assert any(row['name'] == 'Browser test' or row['kind'] == 'canvas' for row in before)
+        for name in ('../outside', 'C:\\Temp', 'con'):
+            status, _ = browser.call('/api/v1/settings', 'POST', {
+                'action': 'save', 'revision': settings['revision'], 'changes': {'library_profile': name},
+            })
+            assert status == 400
+        status, saved = browser.call('/api/v1/settings', 'POST', {
+            'action': 'save', 'revision': settings['revision'],
+            'changes': {'library_profile': 'Renders', 'start_minimized': True, 'keep_in_tray': False},
+        })
+        assert status == 200 and saved['preferences']['library_profile'] == 'renders'
+        assert saved['active_library_profile'] == 'default'
+        assert browser.get('library/canvases')['canvases'] == before
+        assert assignments.read_bytes() == original
+    with service(stage) as (browser, code, _, devices):
+        browser.unlock(code)
+        assert browser.get('settings')['active_library_profile'] == 'renders'
+        assert all(row['kind'] == 'template' for row in browser.get('library/canvases')['canvases'])
+        eventually(lambda: all(write_count(devices, key) > 0 for key in KEYS))
+        assert assignments.read_bytes() == original
+        assert not (root / 'library/profiles/renders/layouts/assignments.json').exists()
+
+
 def test_loopback_auth_supports_push_revision_preview_and_reconnect(stage):
     with service(stage) as (browser, code, attached, devices):
         entry_status, entry = browser.call('/')
         assert entry_status == 200 and b'Unlock Studio' in entry
+        css_status, css = browser.call('/studio.css')
+        assert css_status == 200
+        assets = set(re.findall(rb'src="(/brand/[^"]+)"', entry))
+        assets.update(re.findall(rb'url\("(/fonts/[^"]+)"\)', css))
+        assert any(asset.endswith(b'.svg') for asset in assets)
+        assert any(asset.endswith(b'.ttf') for asset in assets)
+        for asset in assets:
+            asset_status, payload = browser.call(asset.decode())
+            assert asset_status == 200 and payload, asset
         assert browser.call('/api/v1/status')[0] == 401
         assert browser.call('/api/v1/session', 'POST', {'access_code': code}, {'Origin': 'https://other.invalid'})[0] == 403
         assert browser.call('/api/v1/status', headers={'Host': 'other.invalid'})[0] == 403
@@ -328,6 +484,12 @@ def test_draft_preview_matches_driver_frame_and_mosaic_edit_requires_push(stage)
         ]
         status = browser.get('status')
         refs = [next(row['display_ref'] for row in status['panels'] if row['display_ref']['device_key'] == key) for key in KEYS]
+        assert [(row['width'], row['height']) for row in status['panels']] == [(480, 320), (480, 320)]
+        thumbnail_path = '/api/v1/display-preview?' + urlencode({
+            key: value for key, value in refs[0].items() if key != 'version'
+        })
+        assert Browser(browser.origin).call(thumbnail_path)[0] == 401
+        assert browser.call(thumbnail_path)[0] == 404
         preview = {'document': document, 'display_ref': refs[0]}
         response, png = browser.call('/api/v1/preview-draft', 'POST', preview)
         assert response == 200 and not devices
@@ -341,9 +503,21 @@ def test_draft_preview_matches_driver_frame_and_mosaic_edit_requires_push(stage)
         assert output('push-draft', preview)[0] == 200
         pixels = eventually(lambda: devices.get(KEYS[0]) and devices[KEYS[0]].pixels)
         assert Image.open(BytesIO(png)).tobytes() == frame_image(pixels).tobytes()
+
+        def verify_thumbnail(pixels):
+            code, thumbnail = browser.call(thumbnail_path)
+            assert code == 200
+            expected = frame_image(pixels)
+            expected.thumbnail((240, 180))
+            rendered = Image.open(BytesIO(thumbnail))
+            assert rendered.size == (240, 160)
+            assert rendered.tobytes() == expected.tobytes()
+
+        verify_thumbnail(pixels)
         arrangement = {'layout_id': '2x1', 'slots': refs, 'compensate': True, 'bezel_gap': 24}
         assert output('push-mosaic', {'document': document, 'arrangement': arrangement})[0] == 200
         eventually(lambda: write_count(devices, KEYS[1]))
+        verify_thumbnail(devices[KEYS[0]].pixels)
         pushed = browser.get('status')['mosaic']
         assert pushed['boxes'] == [[0, 0, 480, 320], [504, 0, 984, 320]]
         new_arrangement = {**arrangement, 'layout_id': '1x2', 'bezel_gap': 16}
@@ -355,6 +529,8 @@ def test_draft_preview_matches_driver_frame_and_mosaic_edit_requires_push(stage)
         })
         assert result == 200 and saved['arrangements'][-1]['boxes'][1] == [0, 336, 480, 656]
         assert browser.get('status')['mosaic']['boxes'] == pushed['boxes']
+        assert output('stop', {})[0] == 200
+        assert browser.call(thumbnail_path)[0] == 404
 
 
 def test_browser_retries_only_the_failed_mosaic_slice(stage):
@@ -394,3 +570,204 @@ def test_browser_retries_only_the_failed_mosaic_slice(stage):
         eventually(lambda: slices() == ['delivered', 'delivered'])
         eventually(lambda: write_count(devices, KEYS[1]) > healthy)
         assert write_count(devices, KEYS[0]) > 0
+
+
+def test_read_only_mosaic_geometry_uses_engine_layouts_and_bezel_settings(stage):
+    with service(stage) as (browser, code, _attached, devices):
+        assert browser.call('/api/v1/mosaic/layouts')[0] == 401
+        browser.unlock(code)
+        original = browser.get('status')
+        metadata = browser.get('mosaic/layouts')
+        assert metadata['defaults'] == {'layout_id': '2x1', 'compensate': True, 'bezel_gap': 24}
+        assert metadata['bezel_limits'] == [0, 160]
+        assert {layout['id']: layout['tile_count'] for layout in metadata['layouts']} == {
+            '2x1': 2, '1x2': 2, '2x2': 4, '3x1': 3, '1x3': 3, '1x4': 4, '4x1': 4,
+        }
+
+        def measure(**changes):
+            return browser.call('/api/v1/mosaic/geometry', 'POST', {**metadata['defaults'], **changes})
+
+        assert measure() == (200, {'size': [984, 320], 'boxes': [[0, 0, 480, 320], [504, 0, 984, 320]], 'gap': 24})
+        assert measure(layout_id='1x2', bezel_gap=40) == (
+            200, {'size': [480, 680], 'boxes': [[0, 0, 480, 320], [0, 360, 480, 680]], 'gap': 40},
+        )
+        assert measure(layout_id='1x2', bezel_gap=40, compensate=False) == (
+            200, {'size': [480, 640], 'boxes': [[0, 0, 480, 320], [0, 320, 480, 640]], 'gap': 0},
+        )
+        for invalid in ({'layout_id': []}, {'layout_id': 'missing'}, {'bezel_gap': 161},
+                        {'bezel_gap': True}, {'compensate': 1}, {'slots': []}):
+            assert measure(**invalid)[0] == 400
+        current = browser.get('status')
+        assert current['revision'] == original['revision']
+        assert current['mosaic'] == original['mosaic']
+        assert not devices
+
+
+@pytest.mark.parametrize('mosaic', [False, True])
+def test_configure_display_reuses_live_assignments_and_survives_restart(stage, mosaic):
+    with service(stage, RecordedDisplay) as (browser, code, _attached, devices):
+        browser.unlock(code)
+
+        def active_inventory():
+            state = browser.get('status')
+            return state if all(row['attached'] for row in state['panels']) else None
+
+        current = eventually(active_inventory)
+        refs = {row['display_ref']['device_key']: row['display_ref'] for row in current['panels']}
+        assert all(row['settings_editable'] for row in current['panels'])
+        document = {'format': 'ax206-canvas', 'version': 1, 'size': [480, 320], 'name': 'Fixed artwork',
+                    'widgets': [{'id': 'first', 'kind': 'READOUT', 'label': 'Voltage', 'value': '17',
+                                 'unit': 'V', 'x': 10, 'y': 35, 'w': 240, 'h': 120}]}
+
+        def output(action, **payload):
+            state = browser.get('status')
+            return browser.call('/api/v1/' + action, 'POST', {**payload, 'epoch': state['epoch'],
+                                                            'revision': state['revision']},
+                                {'Idempotency-Key': str(uuid4())})
+
+        if mosaic:
+            arrangement = {'layout_id': '2x1', 'slots': [refs[key] for key in KEYS],
+                           'compensate': True, 'bezel_gap': 24}
+            assert output('push-mosaic', document=document, arrangement=arrangement)[0] == 200
+        else:
+            for key in KEYS:
+                assert output('push-draft', document=document, display_ref=refs[key])[0] == 200
+        eventually(lambda: all(write_count(devices, key) for key in KEYS))
+        initial = {key: devices[key].pixels for key in KEYS}
+        assert output('configure-display', display_ref=refs[KEYS[0]], changes={'backlight': True})[0] == 400
+        if mosaic:
+            assert output('configure-display', display_ref=refs[KEYS[0]], changes={'orientation': 90})[0] == 409
+        changes = {'backlight': 35, 'orientation': 180 if mosaic else 90}
+        assert output('configure-display', display_ref=refs[KEYS[0]], changes=changes)[0] == 200
+        healthy = write_count(devices, KEYS[1])
+        changed_pixels = eventually(lambda: devices[KEYS[0]].pixels
+                                    if devices[KEYS[0]].pixels != initial[KEYS[0]] else None)
+        eventually(lambda: write_count(devices, KEYS[1]) > healthy)
+        assert devices[KEYS[1]].pixels == initial[KEYS[1]]
+        current = browser.get('status')
+        expected_mode = 'mosaic' if mosaic else 'dashboard'
+        assert all(row['assignment'] == expected_mode for row in current['panels'])
+        assert {field: current['panels'][0][field] for field in changes} == changes
+
+    with service(stage, RecordedDisplay) as (browser, code, _attached, devices):
+        browser.unlock(code)
+        eventually(lambda: all(write_count(devices, key) for key in KEYS))
+        assert devices[KEYS[0]].pixels == changed_pixels
+        assert devices[KEYS[1]].pixels == initial[KEYS[1]]
+        current = browser.get('status')
+        assert all(row['assignment'] == expected_mode for row in current['panels'])
+        assert {field: current['panels'][0][field] for field in changes} == changes
+        assert output('configure-display', display_ref=refs[KEYS[0]], changes={'backlight': 100, 'orientation': 0})[0] == 200
+        eventually(lambda: devices[KEYS[0]].pixels == initial[KEYS[0]])
+
+
+@pytest.mark.parametrize('mosaic', [False, True])
+def test_identify_flashes_only_one_panel_and_replays_its_last_frame(stage, mosaic):
+    frames = {key: [] for key in KEYS}
+
+    class TimedDisplay(FakeDisplay):
+        def show_frame(self, pixels):
+            super().show_frame(pixels)
+            frames[self.label].append((time.monotonic(), pixels))
+
+    with service(stage, TimedDisplay) as (browser, code, _attached, _devices):
+        browser.unlock(code)
+
+        def inventory():
+            return {row['display_ref']['device_key']: row for row in browser.get('status')['panels']}
+
+        refs = {key: row['display_ref'] for key, row in inventory().items()}
+
+        def output(action, key=None, **payload):
+            state = browser.get('status')
+            return browser.call('/api/v1/' + action, 'POST', {**payload, 'epoch': state['epoch'],
+                                                            'revision': state['revision']},
+                                {'Idempotency-Key': key or str(uuid4())})
+
+        assert output('identify-display', display_ref=refs[KEYS[0]])[0] == 409
+        document = {'format': 'ax206-canvas', 'version': 1, 'size': [480, 320], 'name': 'Identify target',
+                    'widgets': [{'id': 'first', 'kind': 'READOUT', 'label': 'Voltage', 'value': '17',
+                                 'unit': 'V', 'x': 10, 'y': 35, 'w': 240, 'h': 120}]}
+        if mosaic:
+            arrangement = {'layout_id': '2x1', 'slots': [refs[key] for key in KEYS],
+                           'compensate': True, 'bezel_gap': 24}
+            assert output('push-mosaic', document=document, arrangement=arrangement)[0] == 200
+        else:
+            for key in KEYS:
+                assert output('push-draft', document=document, display_ref=refs[key])[0] == 200
+        eventually(lambda: all(row['identify_available'] for row in inventory().values()))
+        path = stage[0] / 'library' / 'layouts' / 'assignments.json'
+        original = path.read_bytes()
+        white = solid_rgb565(480, 320, 255, 255, 255)
+        expected_mode = 'mosaic' if mosaic else 'dashboard'
+
+        for selected, peer in (KEYS, tuple(reversed(KEYS))):
+            before = inventory()
+            offset = len(frames[selected])
+            command_key = str(uuid4())
+            request = {'display_ref': refs[selected]}
+            first = output('identify-display', command_key, **request)
+            assert first[0] == 200 and output('identify-display', command_key, **request) == first
+            eventually(lambda: (inventory()[selected]['identification'] or {}).get('phase') == 'flashing')
+            assert output('identify-display', **request)[0] == 409
+            eventually(lambda: (inventory()[selected]['identification'] or {}).get('phase') == 'restored')
+            eventually(lambda: inventory()[selected]['last_write'] > before[selected]['last_write'])
+            current = inventory()
+            assert current[peer]['identification'] == before[peer]['identification']
+            assert all(row['assignment'] == expected_mode for row in current.values())
+            flashes = [i for i in range(offset, len(frames[selected])) if frames[selected][i][1] == white]
+            assert len(flashes) == 1
+            flash_index = flashes[0]
+            flash_time = frames[selected][flash_index][0]
+            restored_time, restored = frames[selected][flash_index + 1]
+            assert 1.15 <= restored_time - flash_time < 2.5
+            assert restored == frames[selected][flash_index - 1][1]
+            assert all(pixels != white for timestamp, pixels in frames[peer] if timestamp >= flash_time)
+            assert any(flash_time < stamp < restored_time for stamp, _ in frames[peer])
+            assert path.read_bytes() == original
+
+
+@pytest.mark.parametrize('mosaic', [False, True])
+def test_remove_display_stops_only_its_output_and_survives_restart(stage, mosaic):
+    with service(stage) as (browser, code, _attached, devices):
+        browser.unlock(code)
+        document = {'format': 'ax206-canvas', 'version': 1, 'size': [480, 320], 'name': 'Removal', 'widgets': []}
+        refs = {row['display_ref']['device_key']: row['display_ref'] for row in browser.get('status')['panels']}
+        left, right = (refs[key] for key in KEYS)
+
+        def output(action, payload):
+            current = browser.get('status')
+            return browser.call('/api/v1/' + action, 'POST', {**payload, 'epoch': current['epoch'],
+                                                            'revision': current['revision']},
+                                {'Idempotency-Key': str(uuid4())})
+
+        if mosaic:
+            arrangement = {'layout_id': '2x1', 'slots': [left, right], 'compensate': True, 'bezel_gap': 24}
+            assert output('push-mosaic', {'document': document, 'arrangement': arrangement})[0] == 200
+        else:
+            for reference in (left, right):
+                assert output('push-draft', {'document': document, 'display_ref': reference})[0] == 200
+        eventually(lambda: all(write_count(devices, key) for key in KEYS))
+        state = browser.get('status')
+        identifier = {'Idempotency-Key': str(uuid4())}
+        payload = {'epoch': state['epoch'], 'revision': state['revision'], 'display_ref': left}
+        response = browser.call('/api/v1/remove-display', 'POST', payload, identifier)
+        assert response[0] == 200
+        assert browser.call('/api/v1/remove-display', 'POST', payload, identifier) == response
+        assert output('push-draft', {'document': document, 'display_ref': left})[0] == 404
+        status = browser.get('status')
+        assert [panel['display_ref'] for panel in status['panels']] == [right]
+        if mosaic:
+            assert status['mosaic']['slots'][0]['status'] == 'unavailable'
+            assert status['mosaic']['boxes'] == state['mosaic']['boxes']
+        healthy = write_count(devices, KEYS[1])
+        eventually(lambda: write_count(devices, KEYS[1]) > healthy)
+        removed = write_count(devices, KEYS[0])
+        eventually(lambda: write_count(devices, KEYS[1]) > healthy + 1)
+        assert write_count(devices, KEYS[0]) == removed
+
+    with service(stage) as (browser, code, _attached, devices):
+        browser.unlock(code)
+        assert [panel['display_ref'] for panel in browser.get('status')['panels']] == [right]
+        eventually(lambda: write_count(devices, KEYS[1]))
+        assert KEYS[0] not in devices

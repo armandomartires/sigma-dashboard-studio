@@ -3,7 +3,7 @@
 from dataclasses import asdict
 from threading import Lock
 
-from ax206_dashboard.mosaic import MosaicArrangement
+from ax206_dashboard.mosaic import LAYOUT_GRIDS, MAX_BEZEL, MosaicArrangement
 from ax206_dashboard.protocol_error import StudioError
 from ax206_dashboard.settings import AppSettings
 from ax206_dashboard.studio_library import require_revision, revision
@@ -14,11 +14,42 @@ def geometry(arrangement):
             'boxes': [list(arrangement.tile_box(index)) for index in range(len(arrangement.slots))]}
 
 
+def _draft_arrangement(layout, **options):
+    if not isinstance(layout, str) or layout not in LAYOUT_GRIDS:
+        raise ValueError('Unknown mosaic layout.')
+    columns, rows = LAYOUT_GRIDS[layout]
+    return MosaicArrangement(layout, ('',) * (columns * rows), **options)
+
+
 class StudioMosaic:
     def __init__(self, api, state):
         self.api = api
         self.state = state
         self.lock = Lock()
+
+    @staticmethod
+    def layouts():
+        merge = {2: '2x1', 3: '3x1', 4: '2x2'}
+        default = _draft_arrangement(merge[2])
+        return {
+            'layouts': [{'id': key, 'label': f'{columns} × {rows}', 'tile_count': columns * rows}
+                        for key, (columns, rows) in LAYOUT_GRIDS.items()],
+            'merge_layouts': merge,
+            'defaults': {'layout_id': default.layout, 'compensate': default.compensate,
+                         'bezel_gap': default.bezel_gap},
+            'bezel_limits': [0, MAX_BEZEL],
+        }
+
+    @staticmethod
+    def draft_geometry(data):
+        if set(data) != {'layout_id', 'compensate', 'bezel_gap'}:
+            raise StudioError(400, 'invalid_mosaic', 'Provide a layout and bezel settings.')
+        try:
+            arrangement = _draft_arrangement(data['layout_id'], compensate=data['compensate'],
+                                             bezel_gap=data['bezel_gap'])
+        except ValueError as exc:
+            raise StudioError(400, 'invalid_mosaic', str(exc)) from exc
+        return {**geometry(arrangement), 'gap': arrangement.gap}
 
     def arrangement(self, data):
         if (not isinstance(data, dict) or set(data) != {'layout_id', 'slots', 'compensate', 'bezel_gap'} or
@@ -41,6 +72,8 @@ class StudioMosaic:
             reference = asdict(self.api.agent.display_ref(panel['key'])) if panel else None
             if not name:
                 status = 'empty'
+            elif panel is None:
+                status = 'unavailable'
             elif name in mosaic['pending']:
                 status = 'retrying'
             elif mosaic['results'].get(name):

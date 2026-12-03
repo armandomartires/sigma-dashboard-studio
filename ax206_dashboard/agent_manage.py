@@ -47,7 +47,12 @@ def connect(installation, *, once=False, telemetry=False, output=False, stopped=
         return _connect(installation, once=once, telemetry=telemetry, output=output, stopped=stopped)
 
 
-def _connect(installation, *, once=False, telemetry=False, output=False, stopped=None):
+def connect_screen_output(installation, factory, stopped):
+    """Connect an interactive screen adapter without taking the USB lock."""
+    return _connect(installation, output=True, output_factory=factory, stopped=stopped)
+
+
+def _connect(installation, *, once=False, telemetry=False, output=False, output_factory=None, stopped=None):
     stopped = stopped if stopped is not None else Event()
     installation = Path(installation).absolute()
     directory = private_directory(installation / 'pairing')
@@ -57,6 +62,7 @@ def _connect(installation, *, once=False, telemetry=False, output=False, stopped
         raise ValueError('Credentials do not belong to this installation.')
     client = AgentClient(record['endpoint'], record['ca_pem'], record['engine_id'])
     body = {'agent_id': record['agent_id'], 'credential': record['credential'], 'versions': [1]}
+    screen_output = output_factory is not None
     publisher = None
     if telemetry:
         from ax206_dashboard.agent_sampler import AgentSampler
@@ -65,15 +71,18 @@ def _connect(installation, *, once=False, telemetry=False, output=False, stopped
         body['features'] = ['telemetry']
     if output:
         body.setdefault('features', []).append('output')
+        if output_factory is None:
+            from ax206_dashboard.local_agent import LocalAgent
+
+            output_factory = lambda _agent_id: LocalAgent.for_installation(installation)
     while not stopped.is_set():
         delivery = None
         try:
             result = client.call('connect', body)
             if output:
                 from ax206_dashboard.agent_output import AgentOutput
-                from ax206_dashboard.local_agent import LocalAgent
 
-                delivery = AgentOutput(client, result['session'], LocalAgent.for_installation(installation))
+                delivery = AgentOutput(client, result['session'], output_factory(record['agent_id']))
             print(f"Connected agent {record['agent_id']} (protocol {result['version']}).", flush=True)
             if publisher is not None:
                 client.call('samples', publisher.sample(), result['session'])
@@ -100,6 +109,11 @@ def _connect(installation, *, once=False, telemetry=False, output=False, stopped
         finally:
             if delivery is not None:
                 delivery.close()
+                if screen_output and stopped.is_set():
+                    try:
+                        client.call('outputs', {'agent_id': record['agent_id'], 'outputs': []}, result['session'])
+                    except (OSError, HTTPException, StudioError):
+                        pass
 
 
 def main(argv=None):

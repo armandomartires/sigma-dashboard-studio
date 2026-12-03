@@ -8,10 +8,13 @@ These settings apply in the normal `python -m ax206_dashboard ui` desktop entry 
 | Start minimized to tray | Hides the window on the next launch, after creating a working tray icon. A tray failure leaves the window visible. |
 | Keep running in tray when the window closes | The window close button hides Studio; sampling, panel updates and the engine continue. With this off, closing quits. |
 | Restore last dashboards on start | Restores the editable widgets, selection, zoom, page, workspace mode, display choices and pushed layouts. This includes the Mosaic arrangement, its bezel settings and any active Mosaic stream. With this off, Studio starts with the default editor and no resumed streams. |
-| Update channel / automatic downloads | Disabled and marked unavailable. This checkout has no release feed, package verification or installer; saved legacy preferences do not cause downloads. |
+| Update channel / automatic downloads | Disabled and marked unavailable because there is no release feed. Service packages use [explicit local updates](local-package-updates.md). |
 | Library folder | Switches installed-plugin discovery immediately. New installations use its `plugins` directory. Current editor and pushed layouts are saved in its `layouts/last-session.json`. Files in the previous library remain there. |
 
 The tray menu offers Open Studio, Restart engine and Quit. Quit saves the session and shuts down the engine. Opening Studio again from the same working directory activates the existing instance, preventing duplicate USB engines. Tk work runs on the UI thread; native tray callbacks enqueue actions.
+
+The Windows installed-service tray opens Browser Studio, provides service
+controls and links to settings. See [Browser Studio](browser-studio.md).
 
 Compound Edit Contents also remembers its zoom, Grid visibility, grid/snap spacing
 and Snap state in `settings.json`. These shared editor preferences save as they

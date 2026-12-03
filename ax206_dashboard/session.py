@@ -10,6 +10,7 @@ from ax206_dashboard.plugins import KINDS
 from ax206_dashboard.widget_style import clean_style
 from ax206_dashboard.compound_preferences import valid_editor_id
 from ax206_dashboard.compound import MAX_DEPTH, MAX_CHILDREN, MAX_NODES
+from ax206_dashboard.desktop_monitors import MAX_SCREEN_DIMENSION
 from ax206_dashboard.mosaic import MosaicArrangement
 
 
@@ -18,6 +19,7 @@ def clean_widgets(raw, *, _children=False, _depth=0, _budget=None):
         raise ValueError('A compound may contain at most 32 elements; a dashboard at most 256 widgets.')
     if _budget is None:
         _budget = [0]
+    geometry_limit = 4096 if _children else MAX_SCREEN_DIMENSION
     widgets = []
     ids = set()
     for item in raw:
@@ -60,7 +62,7 @@ def clean_widgets(raw, *, _children=False, _depth=0, _budget=None):
             raise ValueError('Compounds may be nested at most four levels deep.')
         for key in ('x', 'y', 'w', 'h'):
             value = item.get(key)
-            if isinstance(value, bool) or not isinstance(value, int) or not -4096 <= value <= 4096:
+            if isinstance(value, bool) or not isinstance(value, int) or not -geometry_limit <= value <= geometry_limit:
                 raise ValueError('Invalid saved widget geometry.')
             if key in ('w', 'h') and value <= 0:
                 raise ValueError('Saved widget sizes must be positive.')

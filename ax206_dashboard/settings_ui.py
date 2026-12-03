@@ -597,7 +597,7 @@ class SettingsPage:
         meters = (
             ("DEFAULT BACKLIGHT", self.default_backlight, 0, 100, "%", self._choose_backlight, ("backlight", "brightness")),
             ("FRAME RATE CAP", self.frame_rate_cap, 1, 30, "FPS", self._choose_frame_rate, ("frame", "rate", "fps")),
-            ("DIM WHEN IDLE AFTER", self.dim_after_minutes, 1, 60, "MIN", self._choose_dim, ("dim", "idle")),
+            ("DIM WHEN IDLE AFTER", self.dim_after_minutes, 0, 60, "MIN", self._choose_dim, ("dim", "idle")),
         )
         for column, (caption, variable, low, high, suffix, command, words) in enumerate(meters):
             meter_row.columnconfigure(column, weight=1)

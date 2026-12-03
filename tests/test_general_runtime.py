@@ -303,7 +303,7 @@ def test_settings_import_and_reset_apply_runtime_changes(tmp_path):
     assert applied[-1] == (False, True)
 
 
-def test_startup_entry_changes_only_its_own_value_and_is_idempotent(tmp_path):
+def test_startup_entry_changes_only_its_own_value_and_is_idempotent():
     from ax206_dashboard.windows_startup import StartupRegistration, startup_command
     class Registry:
         HKEY_CURRENT_USER, KEY_READ, KEY_SET_VALUE, REG_SZ = 1, 2, 4, 1
@@ -323,11 +323,14 @@ def test_startup_entry_changes_only_its_own_value_and_is_idempotent(tmp_path):
         def DeleteValue(self, key, name):
             del self.values[name]
     registry = Registry()
-    registration = StartupRegistration(tmp_path, registry=registry)
+    # This fixture never touches the filesystem. Use a short workdir so the
+    # Windows Run command limit does not obscure the registry operation.
+    folder = Path(Path.cwd().anchor)
+    registration = StartupRegistration(folder, registry=registry)
     registration.set_enabled(False)
     registration.set_enabled(True)
     registration.set_enabled(True)
-    assert registry.values[registration.name] == startup_command(tmp_path)
+    assert registry.values[registration.name] == startup_command(folder)
     assert len(registry.writes) == 1
     registration.set_enabled(False)
     assert registry.values == {'Other app': 'leave alone'}

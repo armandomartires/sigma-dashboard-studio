@@ -15,7 +15,8 @@ UPDATES_NOTE = 'Updates unavailable: no release feed is configured for this sour
 
 
 class TrayIcon:
-    def __init__(self, enqueue):
+    def __init__(self, enqueue, *, name='AX206DashboardStudio', title='AX206 Dashboard Studio', entries=None,
+                 disabled_actions=None):
         import pystray
         from PIL import Image, ImageDraw, ImageFont
 
@@ -24,11 +25,36 @@ class TrayIcon:
         ImageDraw.Draw(image).text((7, 16), 'AX', font=font, fill='#7fe7ff')
         ready = threading.Event()
         errors = []
-        self.icon = pystray.Icon('AX206DashboardStudio', image, 'AX206 Dashboard Studio',
-            menu=pystray.Menu(
-                pystray.MenuItem('Open Studio', lambda icon, item: enqueue('show'), default=True),
-                pystray.MenuItem('Restart engine', lambda icon, item: enqueue('restart')),
-                pystray.MenuItem('Quit', lambda icon, item: enqueue('quit'))))
+        if entries is None:
+            entries = (('Open Studio', 'show'), ('Restart engine', 'restart'), ('Quit', 'quit'))
+
+        def callback(action):
+            return lambda icon, item: enqueue(action)
+
+        icon_type = pystray.Icon
+        disabled = frozenset()
+        if disabled_actions is not None:
+            from pystray._util.win32 import WM_RBUTTONUP
+
+            disabled = disabled_actions()
+
+            class MenuIcon(pystray.Icon):
+                def _on_notify(self, wparam, lparam):
+                    # The Windows backend caches its native menu until updated.
+                    nonlocal disabled
+                    if lparam == WM_RBUTTONUP:
+                        current = disabled_actions()
+                        if current != disabled:
+                            disabled = current
+                            self.update_menu()
+                    return super()._on_notify(wparam, lparam)
+
+            icon_type = MenuIcon
+
+        items = [pystray.MenuItem(label, callback(action), default=index == 0,
+                                  enabled=lambda item, action=action: action not in disabled)
+                 for index, (label, action) in enumerate(entries)]
+        self.icon = icon_type(name, image, title, menu=pystray.Menu(*items))
         def setup(icon):
             try:
                 icon.visible = True
@@ -39,7 +65,7 @@ class TrayIcon:
         self.icon.run_detached(setup=setup)
         if not ready.wait(2) or errors:
             self.icon.stop()
-            raise OSError('The system tray icon could not be created. Studio will remain visible.')
+            raise OSError('The system tray icon could not be created.')
 
     def close(self):
         self.icon.stop()

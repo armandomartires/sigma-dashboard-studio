@@ -1,0 +1,536 @@
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { readFile } from "node:fs/promises";
+import { join } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
+
+const viewports = [
+  { width: 1440, columns: 12 },
+  { width: 820, columns: 8 },
+  { width: 390, columns: 4 },
+  { width: 320, columns: 4 },
+];
+const breakpoints = [
+  { width: 1073, columns: 12 },
+  { width: 1072, columns: 8 },
+  { width: 689, columns: 8 },
+  { width: 688, columns: 4 },
+];
+const pageRows = {
+  "output-title": "#panels",
+  "designer-title": "#designer-editor > .editor-main",
+  "mosaic-title": ".mosaic-workspace",
+  "telemetry-title": ".sources-workspace",
+};
+
+async function waitFor(description, check) {
+  const deadline = Date.now() + 12000;
+  while (Date.now() < deadline) {
+    const result = await check();
+    if (result) return result;
+    await delay(50);
+  }
+  throw new Error(`Timed out waiting for ${description}`);
+}
+
+function connect(socket) {
+  let sequence = 0;
+  const pending = new Map();
+  const errors = [];
+  const outputRequests = [];
+  socket.addEventListener("message", ({ data }) => {
+    const event = JSON.parse(data);
+    if (event.method === "Runtime.exceptionThrown") {
+      errors.push(event.params.exceptionDetails.exception?.description ?? event.params.exceptionDetails.text);
+    }
+    if (event.method === "Network.requestWillBeSent") {
+      const { method, url } = event.params.request;
+      const path = new URL(url).pathname;
+      if (method === "POST" && /^\/api\/v1\/(push(?:-[a-z]+)?|stop|retry-slice|remove-display|configure-display|identify-display)$/.test(path)) {
+        outputRequests.push(path);
+      }
+    }
+    pending.get(event.id)?.(event);
+  });
+  const send = (method, params = {}) => new Promise((resolve, reject) => {
+    const id = ++sequence;
+    const timeout = setTimeout(() => {
+      pending.delete(id);
+      reject(new Error(`No Chrome response to ${method}`));
+    }, 10000);
+    pending.set(id, ({ result, error }) => {
+      clearTimeout(timeout);
+      pending.delete(id);
+      if (error) reject(new Error(error.message));
+      else resolve(result);
+    });
+    socket.send(JSON.stringify({ id, method, params }));
+  });
+  const evaluate = async (expression) => {
+    const { result, exceptionDetails } = await send("Runtime.evaluate", {
+      expression, returnByValue: true, awaitPromise: true,
+    });
+    if (exceptionDetails) throw new Error(exceptionDetails.exception?.description ?? exceptionDetails.text);
+    return result.value;
+  };
+  return { send, evaluate, errors, outputRequests };
+}
+
+async function visit(evaluate, page) {
+  await evaluate(`document.querySelector('nav a[href="#${page}"]').click(); true`);
+  await waitFor(page, () => evaluate(`
+    !document.querySelector('[data-studio-view="${page}"]').hidden &&
+    document.activeElement?.id === "${page}"`));
+}
+
+function resize(send, width) {
+  return send("Emulation.setDeviceMetricsOverride", {
+    width, height: 900, deviceScaleFactor: 1, mobile: false,
+  });
+}
+
+async function checkFormName({ evaluate, send }) {
+  const issues = await evaluate(`(() => {
+    const ids = [...document.querySelectorAll("[id]")].map(node => node.id);
+    const form = document.getElementById("controls");
+    const targets = document.querySelectorAll("#" + CSS.escape(form.getAttribute("aria-labelledby")));
+    return {
+      duplicates: [...new Set(ids.filter((id, index) => ids.indexOf(id) !== index))],
+      formLabels: [...targets].map(node => node.tagName)
+    };
+  })()`);
+  assert.deepEqual(issues.duplicates, [], "Document IDs must be unique");
+  assert.deepEqual(issues.formLabels, ["H3"], "Saved output form must reference its heading");
+  await evaluate('document.getElementById("display-output").open = true; true');
+  const { root } = await send("DOM.getDocument");
+  const { nodeId } = await send("DOM.querySelector", { nodeId: root.nodeId, selector: "#controls" });
+  const { nodes } = await send("Accessibility.getPartialAXTree", { nodeId, fetchRelatives: false });
+  assert.match(nodes[0]?.name?.value ?? "", /^dashboard output$/i);
+  await evaluate('document.getElementById("display-output").open = false; true');
+}
+
+async function checkNoOverflow(evaluate, page, width) {
+  const layout = await evaluate(`({
+    viewport: document.documentElement.clientWidth, document: document.documentElement.scrollWidth
+  })`);
+  assert.equal(layout.document, layout.viewport, `${page} overflows at ${width}px`);
+}
+
+async function checkGrid(evaluate, page, { width, columns }) {
+  const layout = await evaluate(`(() => {
+    const rect = node => {
+      const { left, right, top, bottom } = node.getBoundingClientRect();
+      return { left, right, top, bottom };
+    };
+    const view = document.querySelector('[data-studio-view="${page}"]');
+    const style = getComputedStyle(view);
+    const row = view.querySelector(${JSON.stringify(pageRows[page])});
+    return {
+      tracks: style.gridTemplateColumns.split(" ").map(parseFloat),
+      gutter: parseFloat(style.columnGap), rowGap: parseFloat(style.rowGap),
+      padding: parseFloat(style.paddingLeft), outer: rect(view),
+      heading: rect(view.querySelector(".view-heading")),
+      row: rect(row),
+      sections: [...row.children].map(rect),
+      summary: [...view.querySelectorAll(".display-summary > section")].map(rect),
+    };
+  })()`);
+  const context = `${page} at ${width}px`;
+  const close = (actual, expected, label) => {
+    assert(Math.abs(actual - expected) <= 1, `${context}, ${label}: expected ${expected}, got ${actual}`);
+  };
+  assert.equal(layout.tracks.length, columns, context);
+  assert.equal(layout.gutter, 16, context);
+  assert.equal(layout.rowGap, 16, context);
+  const left = layout.outer.left + layout.padding;
+  const right = layout.outer.right - layout.padding;
+  for (const section of [layout.heading, layout.row]) {
+    close(section.left, left, "left grid edge");
+    close(section.right, right, "right grid edge");
+  }
+  const [first, second, third] = layout.sections;
+  const spans = columns === 4 ? layout.sections.map(() => 4)
+    : page === "output-title" ? [columns / 2, columns / 2]
+    : page === "telemetry-title" ? (columns === 12 ? [4, 8] : [3, 5])
+    : columns === 12 ? [3, 6, 3] : [3, 5, 8];
+  assert.equal(layout.sections.length, spans.length, context);
+  for (const [index, section] of layout.sections.entries()) {
+    const span = spans[index];
+    const expectedWidth = layout.tracks.slice(0, span).reduce((sum, track) => sum + track, 0) + (span - 1) * 16;
+    close(section.right - section.left, expectedWidth, `section ${index + 1} width`);
+  }
+  close(first.left, left, "first section edge");
+  if (columns === 4) {
+    close(second.left, left, "stacked left edge");
+    close(second.top - first.bottom, 16, "stacked gutter");
+    if (third) close(third.top - second.bottom, 16, "last stacked gutter");
+  } else {
+    close(second.top, first.top, "row alignment");
+    close(second.left - first.right, 16, "column gutter");
+    if (third && columns === 12) close(third.left - second.right, 16, "last column gutter");
+    if (third && columns === 8) {
+      close(third.top - Math.max(first.bottom, second.bottom), 16, "second row gutter");
+      close(third.left, left, "second row edge");
+    }
+  }
+  close((third || second).right, right, "last section edge");
+  if (layout.summary.length) {
+    close(layout.summary[0].left, left, "summary left edge");
+    close(layout.summary[1].left, second.left, "activity alignment");
+    close(layout.summary[0].top - second.bottom, 16, "summary gutter");
+  }
+}
+
+async function checkDevicePreview({ send, evaluate }) {
+  await resize(send, 1440);
+  await visit(evaluate, "designer-title");
+  await evaluate('document.getElementById("designer-device-view").click(); true');
+  await waitFor("full-width Designer preview", () => evaluate(`(() => {
+    const row = document.querySelector("#designer-editor > .editor-main");
+    const canvas = row.querySelector(".editor-artwork").getBoundingClientRect();
+    return row.dataset.readOnly === "true" && Math.abs(canvas.width - row.getBoundingClientRect().width) <= 1;
+  })()`));
+  await checkNoOverflow(evaluate, "Designer device preview", 1440);
+  await evaluate('document.getElementById("designer-device-view").click(); true');
+  await checkGrid(evaluate, "designer-title", viewports[0]);
+}
+
+async function checkStudioSettings({ send, evaluate }) {
+  await resize(send, 1440);
+  await visit(evaluate, "settings-title");
+  assert.equal(await evaluate('document.querySelector("#settings-navigation [aria-current]").textContent'), "Appearance");
+  assert.equal(await evaluate(`(() => {
+    const controls = [...document.querySelectorAll('#settings-content input[type="checkbox"]')];
+    return controls.length > 0 && controls.every(input => input.getAttribute("role") === "switch" &&
+      input.labels.length === 1 && input.nextElementSibling.querySelector(".settings-switch-track"));
+  })()`), true);
+  const motionState = `getComputedStyle(document.querySelector("#setting-reduce_motion + .settings-switch-face .settings-switch-state"), "::after").content`;
+  assert.equal(await evaluate(motionState), '"OFF"');
+  await evaluate('document.querySelector("#setting-reduce_motion").focus(); true');
+  await send("Input.dispatchKeyEvent", { type: "keyDown", key: " ", code: "Space", windowsVirtualKeyCode: 32 });
+  await send("Input.dispatchKeyEvent", { type: "keyUp", key: " ", code: "Space", windowsVirtualKeyCode: 32 });
+  await waitFor("motion switch saved", () => evaluate('studioPreferences.reduce_motion === true'));
+  assert.equal(await evaluate(motionState), '"ON"');
+  await evaluate('document.querySelector(\'input[name=theme][value=light]\').click(); true');
+  await waitFor("Daylight saved", () => evaluate('document.documentElement.dataset.theme === "light"'));
+  await evaluate('document.querySelector("#settings-appearance-heading").closest("section").querySelector(".settings-reset").click(); true');
+  await waitFor("Night ops restored", () => evaluate('document.documentElement.dataset.theme === "dark"'));
+  await evaluate(`(() => {
+    const search = document.getElementById("settings-search");
+    search.value = "crash reports";
+    search.dispatchEvent(new Event("input"));
+    return true;
+  })()`);
+  assert.equal(await evaluate('document.querySelector("#setting-send_crash_reports").disabled'), true);
+  assert.deepEqual(await evaluate('[...document.querySelectorAll(".settings-panel:not([hidden]) h3")].map(node => node.textContent)'),
+    ["Data & privacy"]);
+  for (const width of [1440, 820, 390, 320]) {
+    await resize(send, width);
+    for (const section of ["appearance", "general", "displays", "privacy", "logging", "developer", "about"]) {
+      await evaluate(`document.querySelector('#settings-navigation a[href="#settings/${section}"]').click(); true`);
+      await waitFor(section + " settings", () => evaluate(`
+        !document.getElementById("settings-${section}-heading").closest("section").hidden`));
+      await checkNoOverflow(evaluate, section + " settings", width);
+    }
+  }
+  await evaluate('document.querySelector(\'#settings-navigation a[href="#settings/logging"]\').click(); true');
+  await waitFor("live log", () => evaluate('document.querySelector(".settings-tail").textContent.includes("Service initialized")'));
+  await evaluate('document.querySelector(\'#settings-navigation a[href="#settings/developer"]\').click(); true');
+  await waitFor("developer settings", () => evaluate('!document.querySelector("#setting-developer_mode").closest("section").hidden'));
+  await evaluate('document.querySelector("#setting-developer_mode").click(); true');
+  await waitFor("developer tools", () => evaluate('!document.querySelector("#setting-widget_bounds").closest("fieldset").hidden'));
+  await checkNoOverflow(evaluate, "enabled Developer settings", 320);
+  await evaluate('document.querySelector("#settings-developer-heading").closest("section").querySelector(".settings-reset").click(); true');
+  await waitFor("developer defaults", () => evaluate('!document.querySelector("#setting-developer_mode").checked'));
+  await resize(send, 1440);
+  await evaluate('document.querySelector(\'#settings-navigation a[href="#settings/general"]\').click(); true');
+  await waitFor("General settings", () => evaluate('!document.querySelector("#setting-library_profile").closest("section").hidden'));
+  await evaluate(`(() => {
+    const folder = document.getElementById("setting-library_profile");
+    folder.value = "chrome-test";
+    folder.dispatchEvent(new Event("change"));
+    return true;
+  })()`);
+  await waitFor("pending library", () =>
+    evaluate('document.querySelector(".settings-library-status").textContent.includes("Switch pending")'));
+  if (await evaluate("settingsSnapshot.desktop_available")) {
+    await waitFor("Windows startup field", () => evaluate('!document.querySelector("#setting-start_with_os").disabled'));
+    await evaluate('document.querySelector("#setting-start_with_os").click(); true');
+    await waitFor("Manual startup requested", () =>
+      evaluate('document.querySelector("#settings-startup-status").textContent.includes("Pending")'));
+    await evaluate('document.querySelector("#setting-start_with_os").click(); true');
+    await waitFor("Pending request cancelled", () =>
+      evaluate('!document.querySelector("#settings-startup-status").textContent.includes("Pending")'));
+    await evaluate('document.querySelector("#setting-start_minimized").click(); true');
+    await waitFor("Tray on launch saved", () => evaluate('studioPreferences.start_minimized === true'));
+    await evaluate('document.querySelector("#setting-keep_in_tray").click(); true');
+    await waitFor("Tray close saved", () => evaluate('studioPreferences.keep_in_tray === false'));
+  }
+  await evaluate('document.querySelector("#settings-general-heading").closest("section").querySelector(".settings-reset").click(); true');
+  await waitFor("General defaults", () =>
+    evaluate('studioPreferences.library_profile === "default" && studioPreferences.start_minimized === false && studioPreferences.keep_in_tray === true'));
+}
+
+async function checkMosaicDraft({ send, evaluate }) {
+  await visit(evaluate, "output-title");
+  await waitFor("engine Mosaic layouts", () => evaluate(`
+    document.getElementById("mosaic-layout").options.length > 0 &&
+    [...document.querySelectorAll("[data-include-mosaic]")].every(box => !box.disabled)`));
+  const keys = await evaluate(`[...document.querySelectorAll("[data-include-mosaic]")].map(control =>
+    JSON.parse(control.dataset.includeMosaic).device_key)`);
+  assert.deepEqual([...keys].sort(), ["port:2:8.1", "port:2:8.4"]);
+  await evaluate(`[...document.querySelectorAll("[data-include-mosaic]")].forEach(box => box.click());
+    document.getElementById("merge-displays").click(); true`);
+  await waitFor("two-tile Mosaic preview", () => evaluate(`
+    !document.getElementById("mosaic-frame").hidden &&
+    document.getElementById("mosaic-image").naturalWidth === 984 &&
+    document.getElementById("mosaic-image").naturalHeight === 320`));
+  assert.equal(await evaluate('document.getElementById("mosaic-layout").value'), "2x1");
+  assert.deepEqual(await evaluate(`[...document.querySelectorAll("#mosaic-slots select")]
+    .map(select => JSON.parse(select.value).device_key)`), keys);
+  assert.equal(await evaluate('document.getElementById("mosaic-dimensions").textContent'), "984 × 320 px · 24 px bezel gap");
+  for (const viewport of [...viewports, ...breakpoints]) {
+    await resize(send, viewport.width);
+    await checkGrid(evaluate, "mosaic-title", viewport);
+    const bezel = await evaluate(`(() => {
+      const [left, right] = [...document.querySelectorAll(".mosaic-cell")].map(cell => cell.getBoundingClientRect());
+      const image = document.getElementById("mosaic-image").getBoundingClientRect();
+      return (right.left - left.right) / image.width * 984;
+    })()`);
+    assert(Math.abs(bezel - 24) < .1, `24px Mosaic bezel at ${viewport.width}px, got ${bezel}`);
+    await checkNoOverflow(evaluate, "mosaic-title", viewport.width);
+  }
+
+  await evaluate(`(() => {
+    const grid = document.getElementById("mosaic-layout");
+    grid.value = "1x2";
+    grid.dispatchEvent(new Event("change"));
+    const gap = document.getElementById("mosaic-gap");
+    gap.value = "40";
+    gap.dispatchEvent(new Event("input"));
+    return true;
+  })()`);
+  for (const [height, gap] of [[680, 40], [640, 0]]) {
+    if (!gap) await evaluate('document.getElementById("mosaic-compensate").click(); true');
+    await waitFor(`${gap}px draft dimensions`, () => evaluate(`
+      document.getElementById("mosaic-dimensions").textContent === "480 × ${height} px · ${gap} px bezel gap"`));
+    await evaluate('document.getElementById("mosaic-preview").click(); true');
+    await waitFor(`${gap}px stacked preview`, () => evaluate(`
+      !document.getElementById("mosaic-frame").hidden &&
+      document.getElementById("mosaic-image").naturalWidth === 480 &&
+      document.getElementById("mosaic-image").naturalHeight === ${height}`));
+    const measured = await evaluate(`(() => {
+      const [top, bottom] = [...document.querySelectorAll(".mosaic-cell")].map(cell => cell.getBoundingClientRect());
+      const image = document.getElementById("mosaic-image").getBoundingClientRect();
+      return (bottom.top - top.bottom) / image.height * ${height};
+    })()`);
+    assert(Math.abs(measured - gap) < .1, `Stacked bezel: expected ${gap}px, got ${measured}`);
+  }
+}
+
+async function checkScreenOverlay({ send, evaluate }) {
+  await waitFor("available overlay monitor", () => evaluate('status?.overlay_monitors?.length === 1 && !document.getElementById("add-screen-overlay").disabled'));
+  await resize(send, 320);
+  await evaluate('document.querySelector("#add-screen-overlay").click(); true');
+  assert.equal(await evaluate('document.getElementById("screen-overlay-dialog").open'), true);
+  await checkNoOverflow(evaluate, "Add Screen Overlay", 320);
+  await evaluate(`(() => {
+    const monitor = document.getElementById("screen-overlay-monitor");
+    monitor.selectedIndex = 1;
+    monitor.dispatchEvent(new Event("change"));
+    document.getElementById("confirm-screen-overlay").click();
+    return true;
+  })()`);
+  const overlay = 'status.panels.find(panel => panel.overlay)';
+  await waitFor("overlay card added", () => evaluate(`${overlay}?.overlay.enabled && !document.getElementById("screen-overlay-dialog").open`));
+  await checkNoOverflow(evaluate, "overlay card", 320);
+  await evaluate(`(() => {
+    const picker = document.querySelector("[data-overlay-design]");
+    picker.selectedIndex = 1;
+    picker.dispatchEvent(new Event("change"));
+    picker.nextElementSibling.click();
+    return true;
+  })()`);
+  await waitFor("card assigned a saved design", () => evaluate(`${overlay}?.assignment === "dashboard" && !busy`));
+  assert.equal(await evaluate('document.querySelector(\'[data-display-setting="corner"]\').options.length'), 8);
+  for (const [field, value] of [["corner", "Right center"], ["size", 125], ["transparency", 40]]) {
+    await evaluate(`(() => {
+      const field = document.querySelector('[data-display-setting="${field}"]');
+      field.value = ${JSON.stringify(value)};
+      field.dispatchEvent(new Event("change"));
+      return true;
+    })()`);
+    await waitFor(`${field} changed from the card`, () => evaluate(`${overlay}?.overlay.${field} === ${JSON.stringify(value)} && !busy`));
+  }
+  for (const enabled of [false, true]) {
+    await evaluate('document.querySelector(\'[data-display-setting="drawer_mode"]\').click(); true');
+    await waitFor(`drawer mode ${enabled}`, () => evaluate(`${overlay}?.overlay.drawer_mode === ${enabled} && !busy`));
+    assert.equal(await evaluate(`${overlay}.assignment`), "dashboard");
+    assert.equal(await evaluate('Boolean(document.querySelector(\'[data-display-setting="drawer_full_edge"]\'))'), enabled);
+  }
+  for (const enabled of [true, false]) {
+    await evaluate('document.querySelector(\'[data-display-setting="drawer_full_edge"]\').click(); true');
+    await waitFor(`full edge ${enabled}`, () => evaluate(`${overlay}?.overlay.drawer_full_edge === ${enabled} && !busy`));
+    assert.equal(await evaluate(`${overlay}.assignment`), "dashboard");
+    if (enabled) {
+      const reservation = 'document.querySelector(\'[data-display-setting="reserve_desktop_space"]\')';
+      assert.equal(await evaluate(`${reservation}.disabled`), false);
+      for (const reserve of [true, false]) {
+        await evaluate(`${reservation}.click(); true`);
+        await waitFor(`desktop reservation ${reserve}`, () => evaluate(`${overlay}?.overlay.reserve_desktop_space === ${reserve} && !busy`));
+      }
+      const depth = 'document.querySelector(\'[data-display-setting="drawer_depth"]\')';
+      const size = 'document.querySelector(\'[data-display-setting="size"]\')';
+      assert.equal(await evaluate(`Boolean(${size})`), false);
+      assert.equal(await evaluate(`${depth}.valueAsNumber`), 600);
+      for (const [position, fixed, label, maximum, pixels] of [
+        ["Right center", "1440 px · Full monitor height", "Width", 3440, 517],
+        ["Top center", "3440 px · Full monitor width", "Height", 1440, 283],
+      ]) {
+        await evaluate(`(() => {
+          const position = document.querySelector('[data-display-setting="corner"]');
+          position.value = ${JSON.stringify(position)};
+          position.dispatchEvent(new Event("change"));
+          return true;
+        })()`);
+        await waitFor(`${position} selected`, () => evaluate(`${overlay}?.overlay.corner === ${JSON.stringify(position)} && !busy`));
+        assert.equal(await evaluate(`${depth}.disabled`), false);
+        assert.equal(await evaluate(`${depth}.max`), String(maximum));
+        assert.match(await evaluate(`${depth}.getAttribute("aria-label")`), new RegExp(`^${label} \\(px\\)`));
+        assert.equal(await evaluate(`${depth}.closest(".display-settings").textContent.includes(${JSON.stringify(fixed)})`), true);
+        await evaluate(`(() => { const input = ${depth}; input.value = ${pixels}; input.dispatchEvent(new Event("change")); return true; })()`);
+        await waitFor(`${pixels}px drawer dimension saved`, () => evaluate(`${overlay}?.overlay.drawer_depth === ${pixels} && !busy`));
+        const dimensions = position === "Right center" ? [517, 1440] : [3440, 283];
+        await evaluate(`document.querySelector('.display-card:has([data-display-setting="drawer_depth"]) .display-design').click(); true`);
+        await waitFor("overlay-sized editable Designer and rendered preview", () => evaluate(`(() => {
+          const image = document.querySelector('#designer-editor .layout-board img');
+          return !document.querySelector('[data-studio-view="designer-title"]').hidden &&
+            canvasBody().size.join(',') === ${JSON.stringify(dimensions.join(","))} &&
+            image.naturalWidth === ${dimensions[0]} && image.naturalHeight === ${dimensions[1]};
+        })()`));
+        await evaluate('document.getElementById("designer-device-view").click(); true');
+        for (const viewport of [1440, 390]) {
+          await resize(send, viewport);
+          const fit = await evaluate(`(() => {
+            const board = document.querySelector('#designer-editor .layout-board');
+            const viewport = board.closest('.editor-viewport');
+            const image = board.querySelector('img');
+            const { width, height } = image.getBoundingClientRect();
+            return { width, height, objectFit: getComputedStyle(image).objectFit,
+              zoom: document.getElementById('designer-zoom').value,
+              horizontalOverflow: viewport.scrollWidth - viewport.clientWidth,
+              verticalOverflow: viewport.scrollHeight - viewport.clientHeight };
+          })()`);
+          assert.ok(fit.height > 0 && Math.abs(fit.width * dimensions[1] / dimensions[0] - fit.height) < 0.12,
+            `${position} at ${viewport}px: ${JSON.stringify(fit)}`);
+          assert.equal(fit.objectFit, "contain");
+          assert.equal(fit.zoom, "0");
+          assert.ok(fit.horizontalOverflow <= 1 && fit.verticalOverflow <= 1);
+        }
+        await evaluate('document.getElementById("designer-device-view").click(); true');
+        await resize(send, 1440);
+        await visit(evaluate, "output-title");
+      }
+    }
+  }
+  for (const enabled of [false, true]) {
+    await evaluate('document.querySelector(\'[data-display-setting="enabled"]\').click(); true');
+    await waitFor(`overlay enabled ${enabled}`, () => evaluate(`${overlay}?.overlay.enabled === ${enabled} && !busy`));
+    assert.equal(await evaluate(`${overlay}.assignment`), "dashboard");
+    await evaluate('document.getElementById("add-screen-overlay").click(); true');
+    assert.match(await evaluate('document.getElementById("screen-overlay-help").textContent'), /All connected monitors already have a screen overlay/);
+    assert.equal(await evaluate('document.getElementById("screen-overlay-monitor").hidden'), true);
+    assert.match(await evaluate('document.querySelector("#existing-screen-overlays button").textContent'), /View overlay for Display 1/);
+    await checkNoOverflow(evaluate, "Existing overlay dialog", 320);
+    await evaluate('document.querySelector("#existing-screen-overlays button").click(); true');
+    assert.equal(await evaluate('document.getElementById("screen-overlay-dialog").open'), false);
+    assert.equal(await evaluate('document.activeElement.textContent'), "Screen overlay · Display 1 [fixture]");
+  }
+  await evaluate(`(() => {
+    const original = window.confirm;
+    window.confirm = () => true;
+    try { document.querySelector('[aria-label^="Remove overlay for"]').click(); }
+    finally { window.confirm = original; }
+    return true;
+  })()`);
+  await waitFor("only the overlay was removed", () => evaluate(`!(${overlay}) && status.panels.length === 2`));
+}
+
+const chunks = [];
+for await (const chunk of process.stdin) chunks.push(chunk);
+const fixture = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+assert(typeof WebSocket === "function", "Node.js 22 or later is required");
+const chrome = spawn(fixture.chrome, [
+  ...(fixture.noSandbox ? ["--no-sandbox"] : []),
+  "--headless", "--disable-gpu", "--incognito", "--disable-background-networking",
+  "--no-first-run", "--no-default-browser-check",
+  "--remote-debugging-port=0", `--user-data-dir=${fixture.profile}`, "about:blank",
+], { windowsHide: true, stdio: ["ignore", "ignore", "inherit"] });
+let socket;
+let startupError;
+chrome.on("error", (error) => { startupError = error; });
+try {
+  const port = await waitFor("Chrome to start", async () => {
+    if (startupError) throw startupError;
+    // On Windows a successful launcher can hand off to another Chrome process.
+    if (chrome.exitCode) throw new Error(`Chrome exited with code ${chrome.exitCode}`);
+    try {
+      return (await readFile(join(fixture.profile, "DevToolsActivePort"), "utf8")).split("\n")[0];
+    } catch (error) {
+      if (!["ENOENT", "EBUSY", "EPERM"].includes(error.code)) throw error;
+      return null;
+    }
+  });
+  const [tab] = await fetch(`http://127.0.0.1:${port}/json/list`).then(response => response.json());
+  socket = new WebSocket(tab.webSocketDebuggerUrl);
+  await new Promise((resolve, reject) => {
+    socket.addEventListener("open", resolve, { once: true });
+    socket.addEventListener("error", () => reject(new Error("Could not connect to Chrome")), { once: true });
+  });
+  const session = connect(socket);
+  const { send, evaluate } = session;
+  await send("Runtime.enable");
+  await send("Page.enable");
+  await send("Network.enable");
+  await resize(send, 1440);
+  await send("Page.navigate", { url: `${fixture.url}/#output-title` });
+  await waitFor("the unlock form", () => evaluate('document.readyState === "complete" && !!document.querySelector("#unlock")'));
+  await evaluate(`document.getElementById("code").value = ${JSON.stringify(fixture.code)};
+    document.querySelector("#unlock button").click(); true`);
+  if (fixture.overlay) {
+    await checkScreenOverlay(session);
+  } else {
+    await waitFor("two display previews and the saved Mosaic", () => evaluate(`
+      document.querySelectorAll(".display-screen img").length === 2 &&
+      !document.getElementById("display-mosaic-table").hidden`));
+    await waitFor("Displays ready", () => evaluate('!document.getElementById("add-screen-overlay").disabled'));
+    await evaluate('document.getElementById("add-screen-overlay").click(); true');
+    assert.match(await evaluate('document.getElementById("screen-overlay-help").textContent'), /connect the helper/);
+    assert.equal(await evaluate('document.getElementById("existing-screen-overlays").hidden'), true);
+    await evaluate('document.getElementById("cancel-screen-overlay").click(); true');
+    await checkFormName(session);
+    for (const viewport of [...viewports, ...breakpoints]) {
+      await resize(send, viewport.width);
+      for (const page of Object.keys(pageRows)) {
+        await visit(evaluate, page);
+        await checkNoOverflow(evaluate, page, viewport.width);
+        await checkGrid(evaluate, page, viewport);
+      }
+    }
+    await checkDevicePreview(session);
+    await checkStudioSettings(session);
+    await checkMosaicDraft(session);
+    assert.deepEqual(session.outputRequests, [], "Opening a draft must issue no output commands");
+  }
+  assert.deepEqual(session.errors, [], "Browser Studio reported JavaScript errors");
+  await send("Page.navigate", { url: "about:blank" });
+  await waitFor("leave Studio", () => evaluate('location.href === "about:blank"'));
+  await delay(350);
+  console.log("Chrome passed form labeling, workspace focus and reflow, grid gutters, and the 24 px Mosaic draft seam.");
+} finally {
+  if (socket?.readyState === WebSocket.OPEN) {
+    socket.send(JSON.stringify({ id: 1000000, method: "Browser.close" }));
+  }
+  socket?.close();
+  chrome.kill();
+}

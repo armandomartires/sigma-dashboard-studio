@@ -48,6 +48,18 @@ Open Data sources and choose **Enable Hardware Sensors** for setup or retry. The
 
 The privileged helper is owned by the Studio-side engine client. Its only output is sensor JSON on a random local named pipe; the receiver verifies that the connecting PID matches the launched helper. No pickle or privileged command channel is used. Fresh rows are forwarded into the normal engine's provider cache; data older than five seconds expires. Engine replacement replays the latest rows and retains the same helper, avoiding another UAC prompt. Closing Studio disconnects the pipe and the helper exits; an owner-process watcher also covers UI crashes. Native checks verified fresh post-restart CPU telemetry with no USB targets and no surviving test reader.
 
+On this workstation, the AX206 engine uses delayed automatic startup. The
+**AX206 Hardware Sensors** task starts at boot as SYSTEM and runs the bundled
+reader when the engine is running. The reader publishes samples to a protected
+directory with read-only access for the service. The same local CPU TEMP source
+feeds Browser Studio and the assigned dashboards. Samples expire after five seconds.
+
+On installations without the startup task, **Enable Hardware Sensors** in the
+**AX206 Browser Studio** tray menu starts a reader for the signed-in session.
+When replacing or uninstalling the installed runtime, disable and stop the
+hardware task first so it releases the runtime. Re-enable and start it after a
+runtime update that includes the hardware publisher.
+
 Authorization is per Studio session: a new app launch automatically attempts reader activation when installed support is available, with Windows managing UAC. The driver remains installed. Concurrent startup/manual attempts reuse one reader, and closing Studio during activation closes a reader that completes afterward. The existing session-owned reader continues across engine restarts; no always-running application service is configured. Driver access alone may still be insufficient on unsupported boards/PSUs; the dialog distinguishes connected access from sensors not exposed by the hardware.
 
 ## Suggested next improvements

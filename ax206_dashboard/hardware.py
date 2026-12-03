@@ -68,6 +68,7 @@ class MonitorReader:
         self.closed = False
         self.external = None
         self.external_sampled = 0
+        self.service_feed = None
 
     def inject(self, rows):
         with self.lock:
@@ -78,6 +79,10 @@ class MonitorReader:
         with self.lock:
             if self.closed:
                 return []
+            if self.service_feed is not None:
+                rows = self.service_feed()
+                if rows is not None:
+                    return rows
             now = time.monotonic()
             if self.external is not None and now - self.external_sampled < 5:
                 return list(self.external)
