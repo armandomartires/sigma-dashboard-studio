@@ -7,7 +7,7 @@ DRIVER = 'windows-overlay'
 DEFAULT_SETTINGS = {'enabled': True, 'corner': 'Top right', 'size': 100, 'transparency': 0,
                     'drawer_mode': True, 'drawer_full_edge': False, 'drawer_depth': None,
                     'reserve_desktop_space': False}
-OVERLAY_VERSION = 6
+OVERLAY_VERSION = 7
 MAX_OVERLAY_PIXELS = 4_194_304
 MAX_OVERLAY_PNG = 13_000_000
 EDGE_FALLBACK = {'Top center': 'Top right', 'Left center': 'Top left',
@@ -55,9 +55,10 @@ def valid_overlay_raster(size):
 
 
 def valid_overlay_settings(changes, *, internal=False):
-    keys = DEFAULT_SETTINGS.keys() | ({'resize_token'} if internal else set())
+    tokens = ('resize_token', 'show_token')
+    keys = DEFAULT_SETTINGS.keys() | (set(tokens) if internal else set())
     return (isinstance(changes, dict) and bool(changes) and changes.keys() <= keys
-            and type(changes.get('resize_token', 0)) is int and changes.get('resize_token', 0) >= 0
+            and all(type(changes.get(token, 0)) is int and changes.get(token, 0) >= 0 for token in tokens)
             and type(changes.get('enabled', True)) is bool
             and type(changes.get('drawer_mode', True)) is bool
             and type(changes.get('drawer_full_edge', False)) is bool
@@ -85,6 +86,8 @@ def valid_overlay_inventory(settings):
 
 def overlay_settings_for_version(settings, version):
     compatible = settings.copy()
+    if version < 7:
+        compatible.pop('show_token', None)
     if version < 6:
         for field in ('reserve_desktop_space', 'resize_token', 'dock_size'):
             compatible.pop(field, None)

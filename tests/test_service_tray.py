@@ -27,6 +27,7 @@ def test_tray_opens_the_overlay_helper(monkeypatch):
     monkeypatch.setattr(tray.subprocess, 'Popen', lambda args, **kwargs: launched.append(args))
     tray.dispatch('overlay')
     assert launched == [[tray.sys.executable, '-m', 'ax206_dashboard', 'overlay']]
+    assert ('Open Overlay Controls', 'overlay') in tray.ENTRIES
 
 
 @pytest.mark.parametrize('action', ['restart', 'stop'])

@@ -17,6 +17,7 @@ from ax206_dashboard.display_power import DisplayPower
 from ax206_dashboard.local_agent import LocalAgent
 from ax206_dashboard.log import apply_level, configure_logging, shutdown_logging
 from ax206_dashboard.present import present_frame
+from ax206_dashboard.screen_overlay import DRIVER as OVERLAY_DRIVER
 from ax206_dashboard.sensors import SensorFeed
 from ax206_dashboard.service_data import ServicePaths, load_service_data, read_json, write_json
 from ax206_dashboard.session import SessionStore
@@ -292,7 +293,8 @@ def run_service(config, stopped, ready, *, identity, agent_factory=LocalAgent.fo
                         if settings is None or settings.values['reconnect_displays'] or time.monotonic() < resume_until:
                             assignments.retry_attached(attached)
                         else:
-                            assignments.retry_attached(attached & assignments.state.get('screen_overlays', {}).keys())
+                            assignments.retry_attached({key for key in attached
+                                                        if agent.display_ref(key).driver == OVERLAY_DRIVER})
                         _report_change(previous_status, 'discovery', sorted(attached))
                     except Exception as exc:
                         _report_change(previous_status, 'discovery', str(exc))

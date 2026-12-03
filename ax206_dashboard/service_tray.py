@@ -25,7 +25,7 @@ from ax206_dashboard.state_json import write_json
 TITLE = 'AX206 Browser Studio'
 ENTRIES = (
     ('Open Browser Studio', 'studio'),
-    ('Dashboard Overlay', 'overlay'),
+    ('Open Overlay Controls', 'overlay'),
     ('Data Source Settings', 'source-settings'), ('Windows Service Settings', 'service-settings'),
     ('Enable Hardware Sensors', 'enable-hardware'),
     ('Apply Windows Startup Setting', 'apply-startup'),

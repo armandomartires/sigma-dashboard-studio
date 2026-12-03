@@ -13,7 +13,7 @@ The tray menu opens **Browser Studio**, **Data Source Settings**, and **Windows
 Service Settings**. The browser shortcuts use Studio's normal unlock. Open
 **Designer** from Browser Studio's navigation. On older installed browser
 builds, use the page navigation if the Data Source Settings shortcut opens at
-the top after unlocking. **Dashboard Overlay** opens the Windows overlay
+the top after unlocking. **Open Overlay Controls** opens the Windows overlay
 pairing and identify controls. Create and manage screen overlays from
 **Displays → Add Screen Overlay**. [Screen overlay workflow](windows-desktop-overlay.md#put-a-dashboard-on-a-monitor)
 

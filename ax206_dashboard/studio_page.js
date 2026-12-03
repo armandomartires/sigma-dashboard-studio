@@ -312,7 +312,7 @@ function overlaySettings(panel) {
     add(label, field, toggle, switchControl).classList.add("overlay-switch");
     return toggle;
   }
-  addSwitch("Overlay enabled", "enabled");
+  addSwitch("Show overlay", "enabled");
   const corner = document.createElement("select");
   for (const position of ["Top left", "Top center", "Top right", "Left center", "Right center",
     "Bottom left", "Bottom center", "Bottom right"]) {
@@ -833,7 +833,7 @@ function showOverlayMonitors() {
   const help = byId("screen-overlay-help");
   const message = available.length ? "Choose a Windows monitor." : existing.length
     ? "All connected monitors already have a screen overlay. Open an existing overlay card to manage it."
-    : "No monitor is available to add. Open Dashboard Overlay from the Windows tray to connect the helper.";
+    : "No monitor is available to add. Choose Open Overlay Controls from the Windows tray to connect the helper.";
   if (help.textContent !== message) help.textContent = message;
   showExistingOverlayLinks(existing);
   buttons();

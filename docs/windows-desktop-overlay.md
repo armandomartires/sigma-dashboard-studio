@@ -15,10 +15,11 @@ From the repository root:
 .\.venv\Scripts\python.exe -m ax206_dashboard overlay
 ```
 
-Choose **Dashboard Overlay** from the AX206 notification-area icon for first
-setup. Once paired, the tray starts the helper quietly when the tray starts.
-The helper runs in the signed-in Windows session and supplies the monitor list
-to Browser Studio.
+Choose **Open Overlay Controls** from the AX206 notification-area icon for
+setup, monitor identification or reconnecting. Once paired, the tray starts
+the helper quietly when the tray starts. Closing its controls keeps the helper
+running in the signed-in Windows session so it can reconnect after a service
+restart. **Exit overlay helper** disconnects it from Browser Studio.
 
 When Windows is still bringing up the configured paired-agent network address,
 the service keeps its local AX206 output running and retries the overlay listener
@@ -40,8 +41,9 @@ picker.
    available after an upgrade.
 2. Select a saved design on the overlay card and click **Assign dashboard**.
    You can also open **Design** from the card and push a draft from Designer.
-3. Use **Overlay enabled** on the card to hide or show that overlay while
-   keeping its dashboard assignment. Choose a **Position** and adjust **Size**
+3. Use **Show overlay** on the card to hide or show that overlay while
+   keeping its dashboard assignment. Turning it back on opens the dashboard
+   even if it was tucked before hiding. Choose a **Position** and adjust **Size**
    and **Transparency** on the same card. **Drawer mode** controls whether the
    overlay can tuck into a screen edge. Turning drawer mode off reopens a tucked
    overlay flush with that edge. Turn on **Full edge** to span the monitor on
@@ -53,7 +55,7 @@ picker.
 
 Closing the browser leaves the assignments running while the server and
 the Windows helper are running. The helper can also render overlays for an
-older server. In that case, **Show overlays** in the helper controls its
+older server. In that case, **Show overlays on older servers** in the helper controls its
 available targets, and you assign a dashboard in Designer.
 
 ## Identify and arrange monitors

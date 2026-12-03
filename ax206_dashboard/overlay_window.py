@@ -58,7 +58,7 @@ class OverlayWindow:
         self.gesture = self.preview = None
         self.drawer_resize = None
         self.reservation = None
-        self.dock_request = self.dock_size = None
+        self.dock_request = self.dock_bounds = None
         self.slide_after = None
         self.window.bind('<Enter>', self.update_drawer_buttons)
         self.window.bind('<Leave>', self.update_drawer_buttons)
@@ -101,8 +101,13 @@ class OverlayWindow:
         return edge, screen, size[0] if edge in ('left', 'right') else size[1]
 
     def dock_geometry(self, placement):
+        bounds = self.approved_bounds(placement)
+        if bounds is not None:
+            return bounds[2:]
+
+    def approved_bounds(self, placement):
         if placement.reserve_desktop_space and placement.full_drawer_edge() and self.dock_request == self.dock_parameters(placement):
-            return self.dock_size
+            return self.dock_bounds
 
     def release_reservation(self):
         if self.reservation is not None:
@@ -136,9 +141,10 @@ class OverlayWindow:
                 request = self.dock_parameters(placement)
                 bounds = self.reservation.reserve(*request)
                 if placement == self.placement:
-                    self.dock_request, self.dock_size = request, bounds[2:]
+                    self.dock_request, self.dock_bounds = request, bounds
             self.draw_frame(bounds[2:], fit=bool(edge))
-            self.label.place(x=0, y=0, relwidth=1, relheight=1)
+            # Tk retains omitted place options. Use pixel sizes both here and during the slide.
+            self.label.place(x=0, y=0, width=bounds[2], height=bounds[3])
             self.window.attributes('-alpha', placement.opacity / 100)
             self.place_resize_grip(edge, bounds[2:])
         changed = bounds != self.bounds
@@ -346,7 +352,8 @@ class OverlayWindow:
         self.handle.place_forget()
         if self.arrow_window.state() != 'withdrawn':
             self.arrow_window.withdraw()
-        x, y, width, height = self.monitor.overlay_bounds(self.placement)
+        x, y, width, height = (self.approved_bounds(self.placement)
+                               or self.monitor.overlay_bounds(self.placement))
         left, top, right, bottom = self.monitor.drawer_area(self.placement)
         # Keep one pixel visible at the edge until the final frame swaps in the handle.
         tucked = {'left': (left - width + 1, y), 'right': (right - 1, y),

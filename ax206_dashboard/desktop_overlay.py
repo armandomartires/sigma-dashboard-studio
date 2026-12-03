@@ -189,13 +189,13 @@ class OverlayControl:
 
         root.title('Dashboard Overlay')
         root.minsize(390, 150)
-        root.protocol('WM_DELETE_WINDOW', self.close)
+        root.protocol('WM_DELETE_WINDOW', self.dismiss)
         panel = ttk.Frame(root, padding=14)
         panel.pack(fill='both', expand=True)
         ttk.Label(panel, textvariable=self.status, wraplength=410).pack(fill='x')
         self.pair_button = ttk.Button(panel, text='Import server invitation', command=self.choose_invitation)
         self.pair_button.pack(anchor='w', pady=8)
-        ttk.Checkbutton(panel, text='Show overlays', variable=self.enabled,
+        ttk.Checkbutton(panel, text='Show overlays on older servers', variable=self.enabled,
                         command=self.set_enabled).pack(anchor='w')
         self.identify_button = ttk.Button(panel, text='Identify Monitors', command=self.identify)
         self.identify_button.pack(anchor='w', pady=(8, 4))
@@ -210,6 +210,7 @@ class OverlayControl:
             fields, 3, 'Transparency', self.transparency, self.transparency_text, 0, 100 - MIN_OPACITY,
             lambda value: self.save_placement(opacity=100 - round(float(value))))
         ttk.Label(panel, textvariable=self.placement_status, wraplength=410).pack(fill='x', pady=(8, 0))
+        ttk.Button(panel, text='Exit overlay helper', command=self.close).pack(anchor='w', pady=(8, 0))
 
     @staticmethod
     def _choice(parent, row, label, variable, values, callback):
@@ -441,6 +442,10 @@ class OverlayControl:
                 placement = replace(placement, drawer_depth=changes['drawer_depth'])
             if 'reserve_desktop_space' in changes:
                 placement = replace(placement, reserve_desktop_space=changes['reserve_desktop_space'])
+            show_requested = previous.get('enabled') is False or 'show_token' in changes
+            if show_requested and policy['enabled'] and placement.drawer and key in self.monitors:
+                placement = replace(placement, origin=self.monitors[key].drawer_open_origin(placement),
+                                    drawer_edge=placement.full_drawer_edge(), drawer=None)
             if not waiting and self.commit_placement(key, placement, studio_policy=policy):
                 policies[key] = policy
             else:
@@ -469,10 +474,15 @@ class OverlayControl:
             self.worker = None
             self.pair_button.configure(text='Reconnect' if self.credential_exists() else 'Import server invitation')
             self.pair_button.state(['!disabled'])
-        if self.instance.marker.exists():
-            self.instance.marker.unlink(missing_ok=True)
+        try:
+            self.instance.marker.unlink()
+        except FileNotFoundError:
+            pass
+        else:
             self.root.deiconify()
             self.root.lift()
+            if self.worker is None and self.credential_exists():
+                self.connect()
         for _ in range(self.mailbox.frames.maxsize):
             try:
                 frame = self.mailbox.frames.get_nowait()
@@ -499,6 +509,12 @@ class OverlayControl:
             if monotonic() - window.last_frame >= FRAME_LIFETIME:
                 self.windows.pop(key).close()
         self.tick_timer = self.root.after(35, self.tick)
+
+    def dismiss(self):
+        if self.credential_exists():
+            self.root.withdraw()
+        else:
+            self.close()
 
     def close(self):
         self.stopped.set()

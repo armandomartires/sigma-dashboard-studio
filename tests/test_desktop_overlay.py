@@ -1,6 +1,5 @@
 """Overlay placement and a paired Browser Studio push through a Windows window."""
 
-from contextlib import ExitStack
 from dataclasses import replace
 import os
 import socket
@@ -167,6 +166,8 @@ def test_windows_reserved_drawer_restores_work_area_and_tracks_grip_drag():
         wait_for(lambda: desktop.monitors()[monitor.key].work[2] == monitor.work[2] - 120)
         wait_for(lambda: app_right() == original_app_right - 120)
         assert view.bounds[2] == 120 and view.resize_grip.winfo_viewable()
+        assert view.label.winfo_width() == view.photo.width()
+        assert view.label.winfo_height() == view.photo.height()
         x, y = view.resize_grip.winfo_rootx(), view.resize_grip.winfo_rooty()
         view.start_drawer_resize(SimpleNamespace(x_root=x, y_root=y))
         view.drag_drawer_resize(SimpleNamespace(x_root=x - 37, y_root=y))
@@ -295,8 +296,7 @@ def test_browser_selects_an_overlay_target_and_recovers_its_monitor(stage, certi
             port = probe.getsockname()[1]
         write_json(config, {**read_json(config), 'pairing': {
             'host': '127.0.0.1', 'port': port, 'certificate': str(cert), 'key': str(key)}})
-        with service(stage) as (browser, code, _, local_devices), ExitStack() as cleanup:
-            cleanup.callback(close_control)
+        with service(stage) as (browser, code, _, local_devices):
             browser.unlock(code)
             code, invite = browser.call('/api/v1/agent-invitations', 'POST', {})
             assert code == 201
@@ -472,6 +472,7 @@ def test_browser_selects_an_overlay_target_and_recovers_its_monitor(stage, certi
             assert reopened.slide_after is not None
             wait_for(lambda: reopened.slide_after is None)
             assert reopened.bounds == second.overlay_bounds(expanded)
+            assert (reopened.label.winfo_width(), reopened.label.winfo_height()) == reopened.bounds[2:]
             assert reopened.window.attributes('-alpha') == pytest.approx(.63, abs=.01)
 
             del detected[second.key]
@@ -557,17 +558,44 @@ def test_browser_selects_an_overlay_target_and_recovers_its_monitor(stage, certi
             view = wait_for(lambda: window if (window := control.windows.get(second.key))
                             and not window.placement.drawer_full_edge else None)
             assert view.bounds[2:] == (width, height)
+            view.set_drawer('left')
+            wait_for(lambda: view.slide_after is None and view.handle_arrow.winfo_viewable())
             before_disable = displays()[second.key]['assignment_revision']
             command('configure-screen-overlay', display_ref=reference, changes={'enabled': False})
             wait_for(lambda: not control.windows and not displays()[second.key]['attached'])
             assert displays()[second.key]['overlay']['enabled'] is False
             assert displays()[second.key]['assignment_revision'] == before_disable
             command('configure-screen-overlay', display_ref=reference, changes={'enabled': True})
-            wait_for(lambda: second.key in control.windows)
+            view = wait_for(lambda: control.windows.get(second.key))
+            assert view.placement.drawer is None and view.label.winfo_viewable()
+            assert displays()[second.key]['overlay']['show_token'] > before_disable
+            assert displays()[second.key]['assignment_revision'] == before_disable
             command('remove-display', display_ref=reference)
             wait_for(lambda: not control.windows and not displays() and second.key in monitors())
             command('add-screen-overlay', display_ref=reference)
             assert displays()[second.key]['assignment'] is None
             assert not control.windows
+            command('push', display_ref=reference, design_id=browser.get('designs')['designs'][0]['id'])
+            wait_for(lambda: second.key in control.windows)
+            worker = control.worker
+            control.instance.marker.touch()
+            wait_for(lambda: root.state() == 'normal')
+            control.dismiss()
+            assert root.state() == 'withdrawn' and worker.is_alive()
+            view = control.windows[second.key]
+            assert view.label.winfo_viewable()
+            view.set_drawer('right')
+            wait_for(lambda: view.slide_after is None and view.handle_arrow.winfo_viewable())
+
+        wait_for(lambda: second.key not in control.windows)
+        with service(stage) as (browser, code, _, _):
+            browser.unlock(code)
+            wait_for(lambda: second.key in control.windows and displays()[second.key]['last_write'])
+            assert control.worker is worker
+            view = control.windows[second.key]
+            assert view.placement.drawer == 'right' and view.handle_arrow.winfo_viewable()
+            view.handle.invoke()
+            wait_for(lambda: view.slide_after is None and view.label.winfo_viewable())
+            assert (view.label.winfo_width(), view.label.winfo_height()) == view.bounds[2:]
     finally:
         close_control()

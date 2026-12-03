@@ -95,11 +95,11 @@ def _connect(installation, *, once=False, telemetry=False, output=False, output_
                     client.call('heartbeat', {'agent_id': record['agent_id']}, result['session'])
                 else:
                     client.call('samples', publisher.sample(), result['session'])
-        except ssl.SSLError:
-            raise  # Trust failures require explicit operator repair, not an endless retry.
-        except (OSError, HTTPException):
+        except (OSError, HTTPException) as error:
             if once:
                 raise
+            if isinstance(error, ssl.SSLError) and not isinstance(error, (ssl.SSLEOFError, ssl.SSLZeroReturnError)):
+                raise  # Trust failures require explicit operator repair.
             stopped.wait(5)
         except StudioError as exc:
             if once or exc.code != 'session_expired' and exc.status < 500:

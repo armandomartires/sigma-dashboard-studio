@@ -114,6 +114,8 @@ class Assignments:
         overlays = self.state.get('screen_overlays', {})
         previous = overlays.get(key, {'enabled': enabled})
         settings = {**previous, **changes}
+        if settings['enabled'] and not previous['enabled']:
+            settings['show_token'] = self.state['revision'] + 1
         if 'drawer_depth' in changes and (changes['drawer_depth'] != previous.get('drawer_depth')
                                           or changes['drawer_depth'] != live_depth):
             settings['resize_token'] = self.state['revision'] + 1
