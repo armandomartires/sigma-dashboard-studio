@@ -1,0 +1,83 @@
+from datetime import datetime
+import os
+from uuid import uuid4
+
+import pytest
+
+from ax206_dashboard import display_power
+from ax206_dashboard.display_power import BLACK_FRAME, DisplayPower
+from ax206_dashboard.studio_settings import DEFAULTS
+
+
+def test_idle_night_and_resume_preserve_each_saved_brightness(monkeypatch):
+    tick = [0]
+    monkeypatch.setattr(display_power, 'monotonic', lambda: tick[0])
+    local = [datetime(2026, 12, 1, 22, 59)]
+    idle = [59]
+    preferences = {**DEFAULTS, 'dim_after_minutes': 1, 'night_schedule': True, 'sleep_behavior': 'off'}
+    power = DisplayPower(local_time=lambda: local[0], idle_seconds=lambda: idle[0])
+    keys = {'left', 'right'}
+    left = {'backlight': 80, 'orientation': 0}
+    right = {'backlight': 15, 'orientation': 90}
+    render = lambda panel: panel['backlight']
+
+    def levels():
+        power.update(preferences, keys)
+        return [power.state.frame(panel, render) for panel in (left, right)]
+
+    assert levels() == [80, 15]
+    tick[0], idle[0] = 1, 60
+    assert levels() == [25, 15]
+    local[0] = local[0].replace(hour=23, minute=0)
+    assert levels() == [10, 10]
+    local[0] = local[0].replace(day=2, hour=0)
+    assert levels() == [10, 10]
+    local[0] = local[0].replace(hour=7)
+    assert levels() == [25, 15]
+
+    power.set_sleeping(True)
+    assert levels() == [BLACK_FRAME, BLACK_FRAME]
+    power.acknowledge('left', power.state)
+    assert not power.delivered.is_set()
+    power.acknowledge('right', power.state)
+    assert power.delivered.is_set()
+    power.set_sleeping(False)
+    tick[0], idle[0] = 2, 0
+    assert levels() == [80, 15]
+    assert [left['backlight'], right['backlight']] == [80, 15]
+
+
+def test_sleep_clock_and_hold_modes_use_the_local_output_size():
+    power = DisplayPower(local_time=lambda: datetime(2026, 12, 1, 23, 45))
+    panel = {'backlight': 100, 'orientation': 90}
+    settings = {**DEFAULTS, 'sleep_behavior': 'clock', 'time_format': '12', 'night_schedule': True}
+    power.update(settings, {'panel'})
+    power.set_sleeping(True)
+    power.update(settings, {'panel'})
+    assert power.state.clock == '11:45 PM'
+    assert power.state.level == 10
+    frame = power.state.frame(panel, lambda _: None)
+    assert len(frame) == len(BLACK_FRAME) and frame != BLACK_FRAME
+    power.update({**settings, 'sleep_behavior': 'keep'}, {'panel'})
+    assert power.state.frame(panel, lambda _: None) is None
+
+
+@pytest.mark.skipif(os.name != 'nt', reason='Uses Windows console input and named pipes')
+def test_console_idle_pipe_reads_a_sample_after_the_client_closes(monkeypatch):
+    from ax206_dashboard import windows_idle
+
+    pipe = windows_idle.PIPE + '.test-' + uuid4().hex
+    monkeypatch.setattr(windows_idle, 'PIPE', pipe)
+    reporter = windows_idle.ConsoleIdleReporter()
+    session = reporter.console()
+    if not reporter.available or reporter.session.value != session:
+        pytest.skip('Requires the active Windows console session')
+    listener = windows_idle._IdlePipe()
+    try:
+        assert listener.poll(session) is None
+        assert reporter()
+        assert listener.poll(session) >= 0
+        assert reporter()
+        assert listener.poll(session + 1) is None
+    finally:
+        listener.close()

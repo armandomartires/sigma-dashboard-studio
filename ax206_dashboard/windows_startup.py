@@ -62,7 +62,7 @@ class SingleInstance:
         self.marker = self.folder / '.studio-activate'
         self.handle = None
 
-    def acquire(self):
+    def acquire(self, *, activate=True):
         if os.name != 'nt':
             return True
         kernel = ctypes.WinDLL('kernel32', use_last_error=True)
@@ -76,7 +76,8 @@ class SingleInstance:
         if ctypes.get_last_error() == 183:  # ERROR_ALREADY_EXISTS
             kernel.CloseHandle(self.handle)
             self.handle = None
-            self.marker.write_text('show', encoding='ascii')
+            if activate:
+                self.marker.write_text('show', encoding='ascii')
             return False
         return True
 

@@ -270,23 +270,16 @@ def test_repair_requires_revocation_and_rotates_credential(authority):
 
 def test_service_credentials_grant_dedicated_sid(tmp_path, monkeypatch):
     import os
-    from types import SimpleNamespace
     from ax206_dashboard.pairing import private_directory
 
     if os.name != 'nt':
         pytest.skip('Windows service ACL contract.')
-    commands = []
     permissions = []
-
-    def run(command, **_kwargs):
-        commands.append(command)
-        return SimpleNamespace(stdout='"nt authority\\local service","S-1-5-19"')
-
-    monkeypatch.setattr(subprocess, 'run', run)
+    monkeypatch.setattr('ax206_dashboard.windows_service.current_account_sid', lambda: 'S-1-5-19')
     monkeypatch.setattr('ax206_dashboard.pairing._windows_private',
                         lambda path, owner: permissions.append(owner))
     private_directory(tmp_path / 'private')
-    assert permissions == ['NT SERVICE\\AX206DashboardEngine']
+    assert permissions == ['S-1-5-80-2452108711-856521166-2043426310-4197718650-481425541']
 
 
 def test_closed_authority_rejects_late_enrollment(authority):

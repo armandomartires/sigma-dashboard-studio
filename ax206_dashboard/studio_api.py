@@ -2,6 +2,7 @@
 
 from collections import OrderedDict, deque
 from concurrent.futures import Future, TimeoutError
+from copy import deepcopy
 from dataclasses import asdict
 from datetime import datetime, timezone
 from io import BytesIO
@@ -10,11 +11,16 @@ from threading import Lock
 import time
 from uuid import uuid4
 
+from ax206_dashboard.assignments import valid_display_settings
 from ax206_dashboard.canvas_library import CanvasLibrary, canvas_document
 from ax206_dashboard.compatibility import SourceRef
 from ax206_dashboard.live import refresh_widgets
-from ax206_dashboard.present import dashboard_frame
-from ax206_dashboard.render import frame_image, render_dashboard
+from ax206_dashboard.mosaic import LANDSCAPE_ORIENTATIONS, MosaicArrangement, mosaic_tile_frame
+from ax206_dashboard.present import PHYSICAL_HEIGHT, PHYSICAL_WIDTH, dashboard_frame
+from ax206_dashboard.remote_output import output_ref
+from ax206_dashboard.render import frame_image, layout_image, layout_png, render_dashboard
+from ax206_dashboard.screen_overlay import (DRIVER as OVERLAY_DRIVER, overlay_canvas_size, overlay_settings,
+                                           valid_overlay_settings)
 from ax206_dashboard.sensors import source_value
 from ax206_dashboard.session import clean_widgets
 from ax206_dashboard.studio_library import StudioLibrary, design_id, revision
@@ -29,7 +35,8 @@ def _now():
 
 
 class StudioAPI:
-    def __init__(self, assignments, agent, panels, library, sampler, fields, *, plugins=None, state=None):
+    def __init__(self, assignments, agent, panels, library, sampler, fields, *, plugins=None, state=None,
+                 remote_outputs=None):
         self.assignments = assignments
         self.agent = agent
         self.panels = panels
@@ -38,6 +45,7 @@ class StudioAPI:
         self.sampler = sampler
         self.initial_fields = fields
         self.plugins = plugins
+        self.remote_outputs = remote_outputs
         self.mosaic = StudioMosaic(self, state)
         self.epoch = str(uuid4())
         self.attached = set()
@@ -71,16 +79,57 @@ class StudioAPI:
             for name, error in mosaic['writes'].items():
                 self.record_write(name, error)
         rows = []
-        for name, panel in self.panels.items():
+        agents = [self.agent.status(), *getattr(self.sampler, 'remote_agents', lambda: [])()]
+        active = {agent['agent_id'] for agent in agents if agent.get('connected')}
+        monitors, candidates = self.remote_outputs.monitor_snapshot() if self.remote_outputs else ({}, ())
+        overlays = state.get('screen_overlays', {})
+        available_monitors = []
+        visible = set()
+        for name, saved_panel in self.panels.items():
+            panel = self.assignments.present_panel(saved_panel)
+            key = panel['key']
+            if key in candidates and key not in overlays:
+                continue
+            visible.add(key)
             target = state['targets'].get(name)
             mode = 'dashboard' if target else 'mosaic' if name in mosaic_names else None
-            rows.append({'display_ref': asdict(self.agent.display_ref(panel['key'])), 'name': name,
-                         'attached': panel['key'] in self.attached, 'assignment': mode,
+            reference = self.agent.display_ref(panel['key'])
+            local_ax206 = reference.driver == 'ax206' and reference.agent_id == self.agent.agent_id
+            attached = panel['key'] in self.attached
+            write = self.writes.get(name, {})
+            dimensions = (panel.get('width'), panel.get('height'))
+            if reference.driver == 'ax206':
+                dimensions = (PHYSICAL_WIDTH, PHYSICAL_HEIGHT)
+                if panel['orientation'] in (90, 270):
+                    dimensions = dimensions[::-1]
+            rows.append({'display_ref': asdict(reference), 'name': name,
+                         'attached': attached, 'assignment': mode, 'settings_editable': local_ax206,
+                         'mosaic_eligible': attached and reference.driver == 'ax206'
+                         and panel['orientation'] in LANDSCAPE_ORIENTATIONS,
+                         'identify_available': bool(local_ax206 and attached and write.get('last_write')
+                                                    and not write.get('write_error')),
+                         'identification': self.assignments.identification(name),
+                         'assignment_revision': target['revision'] if target else mosaic_state['revision'] if mode else None,
+                         'width': dimensions[0], 'height': dimensions[1],
                          'backlight': panel['backlight'], 'orientation': panel['orientation'],
-                         **self.writes.get(name, {'last_write': None, 'write_error': None})})
+                         'last_write': write.get('last_write'), 'write_error': write.get('write_error')})
+            if reference.driver == OVERLAY_DRIVER and (key in monitors or key in overlays):
+                overlay = overlay_settings(monitors.get(key, {}), overlays.get(key, {}))
+                overlay['available'] = key in monitors and reference.agent_id in active
+                rows[-1]['overlay'] = overlay
+                if size := overlay_canvas_size(overlay):
+                    overlay['canvas_size'] = size
+                    rows[-1].update(width=size[0], height=size[1])
+        for key in monitors.keys() - visible:
+            reference = output_ref(key)
+            if reference.agent_id in active:
+                available_monitors.append(asdict(reference))
+        available_monitors.sort(key=lambda ref: (ref['agent_id'], ref['device_key']))
         snapshot = {'epoch': self.epoch, 'revision': state['revision'], 'agent': self.agent.status(), 'panels': rows,
-                    'mosaic': self.mosaic.output(mosaic_state)}
-        snapshot['agents'] = [self.agent.status(), *getattr(self.sampler, 'remote_agents', lambda: [])()]
+                    'mosaic': self.mosaic.output(mosaic_state), 'overlay_monitors': available_monitors}
+        if self.assignments.display_power is not None:
+            snapshot['display_power'] = self.assignments.display_power.status()
+        snapshot['agents'] = agents
         with self.lock:
             if self.sampler.sequence != self.sample_sequence:
                 self.sample_sequence = self.sampler.sequence
@@ -90,8 +139,20 @@ class StudioAPI:
                 self.events.append({'id': cursor, 'status': snapshot})
 
     def record_write(self, name, error):
-        previous = self.writes.get(name, {}).get('last_write')
-        self.writes[name] = {'last_write': _now() if error is None else previous,
+        previous = self.writes.get(name, {})
+        transfer = previous.get('transfer')
+        last_write = previous.get('last_write')
+        if error is None:
+            panel = self.panels.get(name)
+            current = None
+            if panel and self.agent.display_ref(panel['key']).agent_id == self.agent.agent_id:
+                local_transfer = getattr(self.agent, 'last_display_transfer', None)
+                if local_transfer is not None:
+                    current = local_transfer(panel['key'])
+            if current is None or current != transfer:
+                last_write = _now()
+            transfer = current
+        self.writes[name] = {'last_write': last_write, 'transfer': transfer,
                              'write_error': 'The driver could not deliver a frame.' if error else None}
 
     def status(self):
@@ -143,26 +204,87 @@ class StudioAPI:
     def panel(self, reference):
         if not isinstance(reference, dict) or type(reference.get('version')) is not int:
             raise StudioError(400, 'invalid_target', 'A versioned display reference is required.')
-        for panel in self.panels.values():
+        _, candidates = self.remote_outputs.monitor_snapshot() if self.remote_outputs else ({}, ())
+        overlays = self.assignments.state.get('screen_overlays', {})
+        for panel in self.panels.copy().values():
+            if panel['key'] in candidates and panel['key'] not in overlays:
+                continue
             if reference == asdict(self.agent.display_ref(panel['key'])):
-                return panel
+                return self.assignments.present_panel(panel)
         raise StudioError(404, 'display_not_found', 'The selected display is not saved on this agent.')
 
     def preview(self, design_id, key, agent_id=None, driver=None):
-        panel = next((panel for panel in self.panels.values()
+        panel = next((panel for panel in self.panels.copy().values()
                       if (self.agent.display_ref(panel['key']).device_key == key and
                           self.agent.display_ref(panel['key']).agent_id == (agent_id or self.agent.agent_id) and
                           (driver is None or self.agent.display_ref(panel['key']).driver == driver))), None)
         if panel is None:
             raise StudioError(404, 'display_not_found', 'Select a saved display to preview.')
-        return self.render(self.design(design_id)['widgets'], panel=panel)
+        document = self.design(design_id)
+        return self.render(document['widgets'], panel=self.assignments.present_panel(panel), canvas_size=document['size'])
 
-    def render(self, widgets, panel=None, size=(480, 320)):
+    def display_preview(self, key, agent_id, driver):
+        row = next((row for row in self.status()['panels'] if row['attached'] and row['assignment']
+                    and row['display_ref']['device_key'] == key and row['display_ref']['agent_id'] == agent_id
+                    and row['display_ref']['driver'] == driver), None)
+        state = self.assignments.state
+        if row is not None:
+            name = row['name']
+            target = state['targets'].get(name)
+            mosaic = state['mosaic']
+            if row['assignment'] == 'dashboard' and target and target['revision'] == row['assignment_revision']:
+                panel = target['panel']
+                widgets = deepcopy(target['widgets'])
+                refresh_widgets(widgets, self.fields, self.sampler)
+                canvas_size = target.get('canvas_size', (480, 320))
+                if size := row.get('overlay', {}).get('canvas_size'):
+                    image = layout_image(widgets, canvas_size, size)
+                else:
+                    pixels = self.presented_frame(
+                        panel, lambda effective: dashboard_frame(widgets, backlight=effective['backlight'],
+                                                                  orientation=effective['orientation'], canvas_size=canvas_size))
+                    image = frame_image(pixels, PHYSICAL_WIDTH, PHYSICAL_HEIGHT)
+                    if panel['orientation'] in (90, 270):
+                        image = image.rotate(panel['orientation'], expand=True)
+            elif (row['assignment'] == 'mosaic' and mosaic and mosaic['revision'] == row['assignment_revision']
+                  and name in mosaic['panels'] and mosaic['panels'][name]['orientation'] in LANDSCAPE_ORIENTATIONS):
+                arrangement = MosaicArrangement.from_record(mosaic['arrangement'])
+                widgets = deepcopy(mosaic['widgets'])
+                refresh_widgets(widgets, self.fields, self.sampler)
+                pixels = render_dashboard(widgets, *arrangement.size)
+                tile = self.presented_frame(
+                    mosaic['panels'][name], lambda effective: mosaic_tile_frame(
+                        arrangement, arrangement.slots.index(name), memoryview(pixels), effective))
+                image = frame_image(tile, PHYSICAL_WIDTH, PHYSICAL_HEIGHT)
+            else:
+                row = None
+        if row is None:
+            raise StudioError(404, 'display_preview_unavailable', 'This display has no available assignment preview.')
+        image.thumbnail((240, 180))
+        output = BytesIO()
+        image.save(output, format='PNG')
+        return output.getvalue()
+
+    def presented_frame(self, panel, render):
+        pixels = self.assignments.power_frame(panel).frame(panel, render)
+        if pixels is None:
+            last_frame = getattr(self.agent, 'last_display_frame', None)
+            pixels = last_frame(panel['key']) if last_frame is not None else None
+        return pixels if pixels is not None else render(panel)
+
+    def render(self, widgets, panel=None, size=None, canvas_size=(480, 320)):
         refresh_widgets(widgets, self.fields, self.sampler)
         if panel is None:
+            if size is None and tuple(canvas_size) != (480, 320):
+                return layout_png(widgets, canvas_size, canvas_size)[0]
+            size = size or (480, 320)
             pixels = render_dashboard(widgets, *size)
         else:
-            pixels = dashboard_frame(widgets, backlight=panel['backlight'], orientation=panel['orientation'])
+            target_size = self.remote_outputs.overlay_size(panel['key']) if self.remote_outputs else None
+            if target_size is not None:
+                return layout_png(widgets, canvas_size, target_size)[0]
+            size = (480, 320)
+            pixels = dashboard_frame(widgets, backlight=panel['backlight'], orientation=panel['orientation'], canvas_size=canvas_size)
         output = BytesIO()
         frame_image(pixels, *size).save(output, format='PNG')
         return output.getvalue()
@@ -192,17 +314,28 @@ class StudioAPI:
             raise StudioError(400, 'invalid_preview', 'Provide a draft canvas and optional display or arrangement.')
         document = self.canvas(data['document'])
         if 'arrangement' in data:
+            if document['size'] != [480, 320]:
+                raise StudioError(400, 'invalid_canvas', 'Choose a 480 × 320 canvas for Mosaic.')
             return self.render(document['widgets'], size=self.mosaic.arrangement(data['arrangement']).size)
-        return self.render(document['widgets'], panel=self.panel(data['display_ref']) if 'display_ref' in data else None)
+        return self.render(document['widgets'], panel=self.panel(data['display_ref']) if 'display_ref' in data else None,
+                           canvas_size=document['size'])
 
     def submit(self, action, key, data):
         fields = {'push': {'display_ref', 'design_id'}, 'push-draft': {'display_ref', 'document'},
-                  'push-mosaic': {'arrangement', 'document'}, 'retry-slice': {'display_ref'}, 'stop': set()}
+                  'push-mosaic': {'arrangement', 'document'}, 'retry-slice': {'display_ref'},
+                  'configure-display': {'display_ref', 'changes'},
+                  'identify-display': {'display_ref'},
+                  'remove-display': {'display_ref'}, 'stop': set(), 'add-screen-overlay': {'display_ref'},
+                  'configure-screen-overlay': {'display_ref', 'changes'}}
         expected = {'epoch', 'revision'} | fields[action]
         if (set(data) != expected or not isinstance(data['epoch'], str) or
                 type(data['revision']) is not int or data['revision'] < 0 or
                 action == 'push' and not isinstance(data['design_id'], str)):
             raise StudioError(400, 'invalid_request', 'Provide the current revision and the required command fields.')
+        if action == 'configure-display' and not valid_display_settings(data['changes']):
+            raise StudioError(400, 'invalid_display_settings', 'Choose backlight from 0 to 100 and a supported orientation.')
+        if action == 'configure-screen-overlay' and not valid_overlay_settings(data['changes']):
+            raise StudioError(400, 'invalid_overlay_settings', 'Choose valid overlay visibility, position, size, transparency or drawer settings.')
         fingerprint = (action, revision(data))
         with self.lock:
             cached = self.accepted.get(key)
@@ -211,9 +344,11 @@ class StudioAPI:
         document = self.design(data['design_id']) if action == 'push' else (
             self.canvas(data['document']) if 'document' in data else None)
         arrangement = self.mosaic.arrangement(data['arrangement']) if action == 'push-mosaic' else None
+        if arrangement is not None and document['size'] != [480, 320]:
+            raise StudioError(400, 'invalid_canvas', 'Choose a 480 × 320 canvas for Mosaic.')
         if arrangement is not None and not arrangement.displays:
             raise StudioError(400, 'invalid_mosaic', 'Assign at least one display before pushing.')
-        panel = self.panel(data['display_ref']) if 'display_ref' in data else None
+        panel = self.panel(data['display_ref']) if 'display_ref' in data and action != 'add-screen-overlay' else None
         future = Future()
         try:
             self.commands.put_nowait((future, key, fingerprint, data, panel, document, arrangement))
@@ -250,7 +385,7 @@ class StudioAPI:
                         raise StudioError(409, 'stale_revision', 'Output changed. Refresh the status before retrying.')
                     action = fingerprint[0]
                     if action == 'push-mosaic':
-                        panels = {name: self.panels[name] for name in arrangement.displays}
+                        panels = {name: self.assignments.present_panel(self.panels[name]) for name in arrangement.displays}
                         self.assignments.start_mosaic(arrangement.record(document['name']), document['widgets'], panels)
                         for name in panels:
                             self.writes.pop(name, None)
@@ -259,8 +394,58 @@ class StudioAPI:
                             self.assignments.retry_mosaic(panel['name'], panel)
                         except ValueError as exc:
                             raise StudioError(409, 'slice_not_retryable', str(exc)) from exc
+                    elif action == 'add-screen-overlay':
+                        reference = data['display_ref']
+                        if reference not in self.status()['overlay_monitors']:
+                            raise StudioError(409, 'monitor_unavailable', 'Choose an available monitor from the Windows overlay helper.')
+                        panel = next(panel for key, panel in self.remote_outputs.panels().items()
+                                     if asdict(output_ref(key)) == reference)
+                        self.assignments.add_overlay(panel)
+                        self.panels[panel['name']] = panel
+                    elif action == 'configure-screen-overlay':
+                        panel = self.panel(data['display_ref'])
+                        current = next((row.get('overlay') for row in self.status()['panels']
+                                        if row['name'] == panel['name']), None)
+                        if current is None:
+                            raise StudioError(409, 'overlay_unavailable', 'Connect the updated Windows overlay helper first.')
+                        self.assignments.configure_overlay(panel, data['changes'], enabled=current['enabled'])
+                        if data['changes'].get('enabled') is False:
+                            self.writes.pop(panel['name'], None)
+                    elif action == 'configure-display':
+                        panel = self.panel(data['display_ref'])
+                        reference = self.agent.display_ref(panel['key'])
+                        if (reference.driver != 'ax206' or reference.agent_id != self.agent.agent_id
+                                or panel['key'] not in self.attached):
+                            raise StudioError(409, 'display_settings_unavailable',
+                                              'Connect the local AX206 to change its settings.')
+                        try:
+                            previous_revision = self.assignments.state['revision']
+                            self.assignments.configure_display(self.panels[panel['name']], data['changes'])
+                        except ValueError as exc:
+                            raise StudioError(409, 'mosaic_landscape_required', str(exc)) from exc
+                        except OSError as exc:
+                            raise StudioError(503, 'display_settings_failed', 'The engine could not save display settings.') from exc
+                        if previous_revision != self.assignments.state['revision']:
+                            self.writes.pop(panel['name'], None)
+                    elif action == 'identify-display':
+                        panel = self.panel(data['display_ref'])
+                        reference = self.agent.display_ref(panel['key'])
+                        write = self.writes.get(panel['name'], {})
+                        if (reference.driver != 'ax206' or reference.agent_id != self.agent.agent_id
+                                or panel['key'] not in self.attached or not write.get('last_write')
+                                or write.get('write_error')):
+                            raise StudioError(409, 'identify_unavailable',
+                                              'Identify requires a connected local AX206 with a frame to restore.')
+                        try:
+                            self.assignments.identify(panel)
+                        except ValueError as exc:
+                            raise StudioError(409, 'identify_busy', str(exc)) from exc
+                    elif action == 'remove-display':
+                        self.assignments.reconcile(self.panels, remove_key=panel['key'])
+                        del self.panels[panel['name']]
+                        self.writes.pop(panel['name'], None)
                     elif panel is not None:
-                        self.assignments.start(panel, document['widgets'])
+                        self.assignments.start(panel, document['widgets'], canvas_size=document['size'])
                         self.writes.pop(panel['name'], None)
                     else:
                         self.assignments.stop()

@@ -63,6 +63,23 @@ class LocalAgent:
         if self._monitor is not None:
             self._monitor.inject(rows)
 
+    def set_service_hardware_feed(self, read):
+        if self._monitor is not None:
+            self._monitor.service_feed = read
+
+    def set_display_preferences(self, *, changed_frames_only, log_usb_traffic):
+        if self._sessions is not None:
+            self._sessions.changed_frames_only = changed_frames_only
+            self._sessions.log_usb_traffic = log_usb_traffic
+
+    def last_display_transfer(self, key):
+        if self._sessions is not None:
+            return self._sessions.last_transfer.get(key)
+
+    def last_display_frame(self, key):
+        if self._sessions is not None:
+            return self._sessions.frames.get(key)
+
     def sample(self, *, hardware=False) -> NativeSample:
         if self._sampler is None:
             return NativeSample(Sweep({}, '—', 'Local telemetry is unavailable.', 0), {})
@@ -92,6 +109,11 @@ class LocalAgent:
     def paint(self, target: DisplayRef, rgb) -> None:
         self._require_output(target)
         self._sessions.fill(target.device_key, rgb)
+
+    def flash(self, target: DisplayRef, pixels: bytes, on_flash, hold, *, cancelled) -> None:
+        self._require_output(target)
+        self._sessions.flash(target.device_key, pixels, on_flash, hold,
+                             cancelled=lambda: self._closed.is_set() or cancelled())
 
     def release(self, target: DisplayRef) -> None:
         self._require_output(target)

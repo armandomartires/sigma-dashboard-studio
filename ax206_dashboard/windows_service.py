@@ -1,17 +1,17 @@
 """Native SCM host for the headless AX206 engine."""
 
 import argparse
-import csv
 import ctypes as ct
 from ctypes import wintypes as wt
+from hashlib import sha1
 import os
 from pathlib import Path
 import signal
-import subprocess
+from struct import unpack
 from threading import Event, Lock, Timer
 
+from ax206_dashboard.service_names import SERVICE_NAME
 
-SERVICE_NAME = 'AX206DashboardEngine'
 STOPPED, START_PENDING, STOP_PENDING, RUNNING = 1, 2, 3, 4
 SHUTDOWN_LIMIT = 20
 
@@ -32,37 +32,69 @@ def _event(message, *, error=False, event_id=1000):
             advapi.DeregisterEventSource(handle)
 
 
-def _token_identity():
-    whoami = Path(os.environ['SystemRoot']) / 'System32' / 'whoami.exe'
+def service_sid():
+    # SCM encodes the uppercase service name as five little-endian SID subauthorities.
+    digest = sha1(SERVICE_NAME.upper().encode('utf-16-le'), usedforsecurity=False).digest()
+    return 'S-1-5-80-' + '-'.join(str(part) for part in unpack('<5I', digest))
 
-    def rows(option):
-        output = subprocess.check_output([str(whoami), option, '/fo', 'csv', '/nh'],
-                                         text=True, errors='replace', timeout=5)
-        return list(csv.reader(output.splitlines()))
 
-    account = rows('/user')[0][1]
-    group = next((row[2] for row in rows('/groups') if len(row) > 2
-                  and row[0].split('\\')[-1].casefold() == SERVICE_NAME.casefold()
-                  and row[2].startswith('S-1-5-80-')), None)
-    enabled = False
-    if group:
-        advapi = ct.WinDLL('advapi32', use_last_error=True)
-        kernel = ct.WinDLL('kernel32', use_last_error=True)
-        advapi.ConvertStringSidToSidW.argtypes = (wt.LPCWSTR, ct.POINTER(wt.LPVOID))
-        advapi.CheckTokenMembership.argtypes = (wt.HANDLE, wt.LPVOID, ct.POINTER(wt.BOOL))
-        kernel.LocalFree.argtypes = (wt.HLOCAL,)
-        kernel.LocalFree.restype = wt.HLOCAL
-        sid = wt.LPVOID()
-        if not advapi.ConvertStringSidToSidW(group, ct.byref(sid)):
+def current_account_sid():
+    advapi = ct.WinDLL('advapi32', use_last_error=True)
+    kernel = ct.WinDLL('kernel32', use_last_error=True)
+    kernel.GetCurrentProcess.argtypes = ()
+    kernel.GetCurrentProcess.restype = wt.HANDLE
+    kernel.CloseHandle.argtypes = (wt.HANDLE,)
+    kernel.LocalFree.argtypes = (wt.HLOCAL,)
+    kernel.LocalFree.restype = wt.HLOCAL
+    advapi.OpenProcessToken.argtypes = (wt.HANDLE, wt.DWORD, ct.POINTER(wt.HANDLE))
+    advapi.GetTokenInformation.argtypes = (wt.HANDLE, ct.c_int, wt.LPVOID, wt.DWORD, ct.POINTER(wt.DWORD))
+    advapi.ConvertSidToStringSidW.argtypes = (wt.LPVOID, ct.POINTER(wt.LPWSTR))
+
+    token_query, token_user, insufficient_buffer = 0x0008, 1, 122
+    token = wt.HANDLE()
+    if not advapi.OpenProcessToken(kernel.GetCurrentProcess(), token_query, ct.byref(token)):
+        raise ct.WinError(ct.get_last_error())
+    try:
+        size = wt.DWORD()
+        if not advapi.GetTokenInformation(token, token_user, None, 0, ct.byref(size)):
+            if ct.get_last_error() != insufficient_buffer:
+                raise ct.WinError(ct.get_last_error())
+        info = ct.create_string_buffer(size.value)
+        if not advapi.GetTokenInformation(token, token_user, info, size.value, ct.byref(size)):
+            raise ct.WinError(ct.get_last_error())
+        # TOKEN_USER begins with the SID pointer of its SID_AND_ATTRIBUTES member.
+        user_sid = wt.LPVOID.from_buffer(info)
+        account = wt.LPWSTR()
+        if not advapi.ConvertSidToStringSidW(user_sid, ct.byref(account)):
             raise ct.WinError(ct.get_last_error())
         try:
-            member = wt.BOOL()
-            if not advapi.CheckTokenMembership(None, sid, ct.byref(member)):
-                raise ct.WinError(ct.get_last_error())
-            enabled = bool(member.value)
+            return account.value
         finally:
-            kernel.LocalFree(sid)
-    return {'account_sid': account, 'service_sid': group, 'service_sid_enabled': enabled}
+            kernel.LocalFree(ct.cast(account, wt.HLOCAL))
+    finally:
+        kernel.CloseHandle(token)
+
+
+def _token_identity():
+    account_sid = current_account_sid()
+    expected_sid = service_sid()
+    advapi = ct.WinDLL('advapi32', use_last_error=True)
+    kernel = ct.WinDLL('kernel32', use_last_error=True)
+    advapi.ConvertStringSidToSidW.argtypes = (wt.LPCWSTR, ct.POINTER(wt.LPVOID))
+    advapi.CheckTokenMembership.argtypes = (wt.HANDLE, wt.LPVOID, ct.POINTER(wt.BOOL))
+    kernel.LocalFree.argtypes = (wt.HLOCAL,)
+    kernel.LocalFree.restype = wt.HLOCAL
+    sid = wt.LPVOID()
+    if not advapi.ConvertStringSidToSidW(expected_sid, ct.byref(sid)):
+        raise ct.WinError(ct.get_last_error())
+    try:
+        member = wt.BOOL()
+        if not advapi.CheckTokenMembership(None, sid, ct.byref(member)):
+            raise ct.WinError(ct.get_last_error())
+    finally:
+        kernel.LocalFree(sid)
+    return {'account_sid': account_sid, 'service_sid': expected_sid if member.value else None,
+            'service_sid_enabled': bool(member.value)}
 
 
 class ServiceStatus(ct.Structure):
@@ -87,14 +119,19 @@ def _dispatch(config):
 
     @service_main_type
     def service_main(_argc, _argv):
+        from ax206_dashboard.display_power import DisplayPower
+        from ax206_dashboard.windows_idle import WindowsIdle
+
         stopped = Event()
+        windows_idle = WindowsIdle()
+        power = DisplayPower(idle_seconds=windows_idle, native_sleep=True)
         status_lock = Lock()
         phase = START_PENDING
         watchdog = None
 
         def report(state, *, exit_code=0, wait=0):
             nonlocal phase
-            status = ServiceStatus(0x10, state, 0x5 if state == RUNNING else 0,
+            status = ServiceStatus(0x10, state, 0x45 if state == RUNNING else 0,
                                    exit_code, 0, 1 if wait else 0, wait)
             if not advapi.SetServiceStatus(handle, ct.byref(status)):
                 raise ct.WinError(ct.get_last_error())
@@ -111,7 +148,7 @@ def _dispatch(config):
                         os._exit(0)
 
         @handler_type
-        def control(code, _kind, _data, _context):
+        def control(code, kind, _data, _context):
             nonlocal watchdog
             if code in (1, 5):  # SCM Stop or system shutdown
                 with status_lock:
@@ -122,11 +159,18 @@ def _dispatch(config):
                         watchdog.daemon = True
                         watchdog.start()
                 return 0
+            if code == 13:  # SERVICE_CONTROL_POWEREVENT
+                if kind == 4:  # PBT_APMSUSPEND
+                    power.set_sleeping(True, wait=1.1)
+                elif kind in (7, 18):  # PBT_APMRESUMESUSPEND / PBT_APMRESUMEAUTOMATIC
+                    power.set_sleeping(False)
+                return 0
             return 0 if code == 4 else 120  # interrogate, or ERROR_CALL_NOT_IMPLEMENTED
 
         handle = advapi.RegisterServiceCtrlHandlerExW(SERVICE_NAME, control, None)
         if not handle:
             _event(str(ct.WinError(ct.get_last_error())), error=True, event_id=1002)
+            windows_idle.close()
             return
 
         def ready():
@@ -141,7 +185,7 @@ def _dispatch(config):
             identity = _token_identity()
             if identity['account_sid'] != 'S-1-5-19' or not identity['service_sid_enabled']:
                 raise ValueError('SCM must run this service as LocalService with its enabled service SID.')
-            run_service(config, stopped, ready, identity=identity, enable_browser=True)
+            run_service(config, stopped, ready, identity=identity, enable_browser=True, display_power=power)
         except BaseException as exc:
             _event(f'AX206 engine failed: {exc}', error=True, event_id=1002)
             if phase == RUNNING:
@@ -153,6 +197,7 @@ def _dispatch(config):
             with status_lock:
                 report(STOPPED)
         finally:
+            windows_idle.close()
             if watchdog is not None:
                 watchdog.cancel()
 

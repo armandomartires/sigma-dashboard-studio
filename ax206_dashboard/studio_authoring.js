@@ -6,17 +6,27 @@ const designerMessage = byId("designer-message");
 const compoundDialog = byId("compound-dialog");
 const newCanvas = () => ({
   format: "ax206-canvas", version: 1, name: "Untitled", size: [480, 320],
-  widgets: [], selected: null, zoom: 125, grid: true, snap: true, guides: true,
+  widgets: [], selected: null, zoom: 125, grid: studioPreferences.show_canvas_grid ?? true, snap: true, guides: true,
 });
 let draft = newCanvas();
 let activeCanvas;
 let savedDraft = JSON.stringify(draft);
 let deviceView = false;
+let previewZoom = 0;
 let loading;
 let fileBusy = false;
 let authoringEpoch;
 let compoundStack = [];
 let authoringSources = [];
+
+const targetPanel = () => status?.panels.find((panel) => JSON.stringify(panel.display_ref) === designerTarget.value);
+const designerSize = () => targetPanel()?.overlay?.canvas_size ?? draft.size;
+const designerBoardSize = () => {
+  const target = targetPanel();
+  return deviceView && target && !target.overlay ? [480, 320] : designerSize();
+};
+for (const zoom of [75, 50, 25]) byId("designer-zoom").add(new Option(`${zoom}%`, zoom), 0);
+byId("designer-zoom").add(new Option("Fit", 0), 0);
 
 async function action(message, operation, control) {
   if (control?.disabled) return;
@@ -44,7 +54,7 @@ async function fileAction(operation) {
 }
 
 function canvasBody(editor = designer) {
-  return { ...draft, name: canvasName.value.trim(), selected: editor.single()?.id || null };
+  return { ...draft, size: designerSize(), name: canvasName.value.trim(), selected: editor.single()?.id || null };
 }
 
 function canvasSignature() {
@@ -77,7 +87,7 @@ async function loadAuthoring() {
   if (loading) return loading;
   loading = Promise.all([refreshCanvasLibrary(), editSettings.refreshWidgets(),
     json("library/defaults").then((result) => { editSettings.defaults = result; }),
-    loadMosaics()]).then(() => designer.preview.schedule()).finally(() => { loading = undefined; });
+    loadMosaicLayouts().then(loadMosaics)]).then(() => designer.preview.schedule()).finally(() => { loading = undefined; });
   return loading;
 }
 
@@ -98,7 +108,7 @@ async function editOutput(resource, data) {
 
 function reflectView() {
   byId("designer-device-view").setAttribute("aria-pressed", deviceView);
-  byId("designer-zoom").value = draft.zoom;
+  byId("designer-zoom").value = deviceView ? previewZoom : draft.zoom;
   for (const key of ["grid", "snap", "guides"]) byId(`designer-${key}`).setAttribute("aria-pressed", draft[key]);
 }
 
@@ -136,18 +146,38 @@ async function saveDefault(widget, reset = false) {
 }
 
 const designer = new LayoutEditor(byId("designer-editor"), {
+  pageGrid: true,
+  canvasTools: byId("designer-canvas-tools"),
   get: () => draft.widgets, set: (items) => {
     draft.widgets = items;
     if (!mosaicFrame.hidden || status?.mosaic) invalidateMosaic();
   },
-  size: () => draft.size, depth: () => 0, capacity: 256,
-  zoom: () => draft.zoom,
+  size: designerBoardSize, depth: () => 0, capacity: 256,
+  zoom: () => deviceView ? previewZoom : draft.zoom,
   snap: () => draft.snap, grid: () => draft.grid, guides: () => draft.guides, readOnly: () => deviceView,
   openCompound: (item) => openCompound(designer, item), saveWidget, saveDefault,
-  preview: () => workspace.hidden ? undefined : {
+  preview: () => workspace.hidden || byId("designer-title").closest("[hidden]") ? undefined : {
     document: { ...canvasBody(), name: canvasName.value.trim() || "Untitled" },
-    ...(deviceView && designerTarget.value ? { display_ref: JSON.parse(designerTarget.value) } : {}),
+    ...((deviceView || targetPanel()?.overlay?.canvas_size) && designerTarget.value
+      ? { display_ref: JSON.parse(designerTarget.value) } : {}),
   },
+});
+
+document.addEventListener("studio-view", ({ detail }) => {
+  if (detail === "designer-title") designer.preview.schedule();
+  else designer.cancelPointer();
+});
+
+document.addEventListener("studio-preferences", () => {
+  const grid = studioPreferences.show_canvas_grid;
+  if (draft.grid !== grid && !draft.widgets.length && !activeCanvas && canvasSignature() === savedDraft) {
+    draft.grid = grid;
+    savedDraft = canvasSignature();
+    designer.board.dataset.grid = grid;
+    reflectView();
+  }
+  designer.drawPreviewDecorations(designer.items);
+  if (compoundDialog.open) compoundEditor.drawPreviewDecorations(compoundEditor.items);
 });
 
 function activeCompound() { return compoundStack.at(-1)?.item; }
@@ -199,7 +229,9 @@ byId("compound-apply").addEventListener("click", () => closeCompound(true));
 byId("compound-cancel").addEventListener("click", () => closeCompound(false));
 byId("compound-zoom").addEventListener("change", () => { compoundEditor.cancelPointer(); compoundEditor.draw(false); });
 byId("designer-zoom").addEventListener("change", () => {
-  draft.zoom = Number(byId("designer-zoom").value);
+  const zoom = Number(byId("designer-zoom").value);
+  if (deviceView) previewZoom = zoom;
+  else draft.zoom = zoom;
   designer.cancelPointer();
   designer.draw(false);
 });
@@ -250,31 +282,67 @@ for (const key of ["grid", "snap", "guides"]) byId(`designer-${key}`).addEventLi
   reflectView();
   designer.draw(false);
 });
-designerTarget.addEventListener("change", () => designer.preview.schedule());
+function refreshDesignerTarget() {
+  refreshDesignerTarget.last = JSON.stringify([designerTarget.value, designerSize()]);
+  designer.cancelPointer();
+  designer.draw();
+  designer.preview.schedule();
+}
+designerTarget.addEventListener("change", refreshDesignerTarget);
 byId("designer-push").addEventListener("click", (event) => action(designerMessage, async () => {
   if (!designerTarget.value) throw new Error("Choose a target display.");
   await editOutput("push-draft", { document: canvasBody(), display_ref: JSON.parse(designerTarget.value) });
   notice(designerMessage, "Draft assigned. Check Displays for the last write.");
 }, event.currentTarget));
 
-const grids = { "2x1": [2, 1], "1x2": [1, 2], "2x2": [2, 2], "3x1": [3, 1], "1x3": [1, 3], "1x4": [1, 4], "4x1": [4, 1] };
 const mosaicLibrary = byId("mosaic-library");
 const mosaicGrid = byId("mosaic-layout");
 const mosaicMessage = byId("mosaic-message");
 const mosaicImage = byId("mosaic-image");
 const mosaicFrame = byId("mosaic-frame");
 const mosaicGap = byId("mosaic-gap");
+const mosaicCompensate = byId("mosaic-compensate");
 let mosaicCatalog;
 let mosaicUrl;
 let mosaicPushedSignature;
 let mosaicRequest = 0;
+let mosaicLayouts = new Map();
+let cachedMosaicGeometry;
+let dimensionsRequest = 0;
 let panelChoices = [];
 
-for (const [key, [columns, rows]] of Object.entries(grids)) mosaicGrid.add(new Option(`${columns} × ${rows}`, key));
+async function loadMosaicLayouts() {
+  const { layouts, merge_layouts, defaults, bezel_limits } = await json("mosaic/layouts");
+  const previous = mosaicGrid.value;
+  mosaicLayouts = new Map(layouts.map((layout) => [layout.id, layout]));
+  mosaicGrid.replaceChildren(...layouts.map(({ id, label }) => new Option(label, id)));
+  mosaicGrid.value = mosaicLayouts.has(previous) ? previous : defaults.layout_id;
+  [mosaicGap.min, mosaicGap.max] = bezel_limits;
+  mosaicGap.defaultValue = defaults.bezel_gap;
+  if (!previous) {
+    mosaicGap.value = defaults.bezel_gap;
+    mosaicCompensate.checked = defaults.compensate;
+  }
+  cachedMosaicGeometry = undefined;
+  mosaicRequest++;
+  mosaicFrame.hidden = true;
+  drawSlots();
+  showMosaicDimensions();
+  mosaicMergeLayouts = merge_layouts;
+  updateMosaicSelection();
+}
 
 async function loadMosaics() {
-  mosaicCatalog = await json("library/mosaics");
+  try {
+    if (!mosaicLayouts.size) await loadMosaicLayouts();
+    mosaicCatalog = await json("library/mosaics");
+  } catch (error) {
+    savedDisplayMosaics = undefined;
+    showDisplayMosaics();
+    throw error;
+  }
   setOptions(mosaicLibrary, mosaicCatalog.arrangements.map(({ name }) => [name, name]), "Choose a calibration");
+  showDisplayMosaics(mosaicCatalog.arrangements);
 }
 
 function slotValues() {
@@ -282,40 +350,70 @@ function slotValues() {
 }
 
 function drawSlots(values = slotValues(), names = []) {
-  const [columns, rows] = grids[mosaicGrid.value];
-  byId("mosaic-slots").replaceChildren(...Array.from({ length: columns * rows }, (_, index) => {
-    const savedUnavailable = !values[index] && names[index];
+  const layout = mosaicLayouts.get(mosaicGrid.value);
+  if (!layout) return;
+  byId("mosaic-slots").replaceChildren(...Array.from({ length: layout.tile_count }, (_, index) => {
+    const value = panelChoices.some(([key]) => key === values[index]) ? values[index] : "";
+    const savedUnavailable = !value && names[index];
     const placeholder = savedUnavailable ? `${names[index]} · unavailable` : "Empty slot";
-    const select = selectControl([["", placeholder], ...panelChoices], values[index] || "", invalidateMosaic);
+    const select = selectControl([["", placeholder], ...panelChoices], value, invalidateMosaic);
     return labeled(`Tile ${index + 1}`, select);
   }));
 }
 
+function mosaicShape() {
+  return { layout_id: mosaicGrid.value,
+    compensate: mosaicCompensate.checked, bezel_gap: mosaicGap.valueAsNumber };
+}
+
 function mosaicBody() {
+  if (!mosaicLayouts.has(mosaicGrid.value)) throw new Error("Mosaic layouts are unavailable.");
   if (!mosaicGap.reportValidity() || !Number.isInteger(mosaicGap.valueAsNumber)) {
-    throw new Error("Choose a bezel gap from 0 to 160 pixels.");
+    throw new Error(`Choose a bezel gap from ${mosaicGap.min} to ${mosaicGap.max} pixels.`);
   }
-  return { layout_id: mosaicGrid.value, slots: slotValues().map((value) => value ? JSON.parse(value) : null),
-    compensate: byId("mosaic-compensate").checked, bezel_gap: mosaicGap.valueAsNumber };
+  return { ...mosaicShape(), slots: slotValues().map((value) => value ? JSON.parse(value) : null) };
+}
+
+function requestMosaicGeometry(shape) {
+  const key = JSON.stringify(shape);
+  if (cachedMosaicGeometry?.key === key) return cachedMosaicGeometry.result;
+  const result = json("mosaic/geometry", { body: shape }).catch((error) => {
+    if (cachedMosaicGeometry?.result === result) cachedMosaicGeometry = undefined;
+    throw error;
+  });
+  cachedMosaicGeometry = { key, result };
+  return result;
+}
+
+async function showMosaicDimensions() {
+  const dimensions = byId("mosaic-dimensions");
+  const identity = ++dimensionsRequest;
+  dimensions.textContent = "";
+  if (!mosaicLayouts.has(mosaicGrid.value) || !mosaicGap.validity.valid || !Number.isInteger(mosaicGap.valueAsNumber)) return;
+  try {
+    const { size: [width, height], gap } = await requestMosaicGeometry(mosaicShape());
+    if (identity === dimensionsRequest) dimensions.textContent = `${width} × ${height} px · ${gap} px bezel gap`;
+  } catch {
+    if (identity === dimensionsRequest) dimensions.textContent = "Mosaic dimensions unavailable.";
+  }
 }
 
 function invalidateMosaic() {
   mosaicRequest++;
   mosaicFrame.hidden = true;
+  showMosaicDimensions();
   notice(mosaicMessage, "Draft changed. Push Mosaic to apply it to the displays.");
 }
 
-function drawMosaicBoxes(arrangement) {
-  const [columns, rows] = grids[arrangement.layout_id];
-  const gap = arrangement.compensate ? arrangement.bezel_gap : 0;
-  const width = columns * 480 + (columns - 1) * gap;
-  const height = rows * 320 + (rows - 1) * gap;
-  byId("mosaic-boxes").replaceChildren(...arrangement.slots.map((reference, index) => {
-    const cell = text("span", reference ? `Tile ${index + 1}` : "Empty", "mosaic-cell");
-    cell.style.left = `${100 * (index % columns) * (480 + gap) / width}%`;
-    cell.style.top = `${100 * Math.floor(index / columns) * (320 + gap) / height}%`;
-    cell.style.width = `${100 * 480 / width}%`;
-    cell.style.height = `${100 * 320 / height}%`;
+function drawMosaicBoxes(slots, { size: [width, height], boxes }) {
+  byId("mosaic-boxes").replaceChildren(...boxes.map(([left, top, right, bottom], index) => {
+    const reference = slots[index];
+    const name = reference ? panelChoices.find(([key]) => key === JSON.stringify(reference))?.[1] : undefined;
+    const cell = text("span", [`Tile ${index + 1}`, name || (reference ? "" : "Empty")].filter(Boolean).join(" · "), "mosaic-cell");
+    cell.style.left = `${100 * left / width}%`;
+    cell.style.top = `${100 * top / height}%`;
+    cell.style.width = `${100 * (right - left) / width}%`;
+    cell.style.height = `${100 * (bottom - top) / height}%`;
     return cell;
   }));
 }
@@ -337,15 +435,28 @@ function drawPushed(mosaic) {
 }
 
 mosaicGrid.addEventListener("change", () => { drawSlots(); invalidateMosaic(); });
+mosaicGap.addEventListener("input", invalidateMosaic);
 mosaicGap.addEventListener("change", invalidateMosaic);
-byId("mosaic-compensate").addEventListener("change", invalidateMosaic);
+mosaicCompensate.addEventListener("change", invalidateMosaic);
+byId("merge-displays").addEventListener("click", () => {
+  const layout = mosaicMergeLayouts[mosaicSelection.size];
+  if (!layout) return;
+  mosaicGrid.value = layout;
+  if (!mosaicGap.validity.valid || !Number.isInteger(mosaicGap.valueAsNumber)) mosaicGap.value = mosaicGap.defaultValue;
+  mosaicLibrary.value = "";
+  byId("mosaic-name").value = "";
+  drawSlots([...mosaicSelection]);
+  invalidateMosaic();
+  location.hash = "mosaic-title";
+  action(mosaicMessage, renderMosaicDraft);
+});
 byId("mosaic-open").addEventListener("click", () => {
   const saved = mosaicCatalog?.arrangements.find(({ name }) => name === mosaicLibrary.value);
-  if (!saved) return;
+  if (!saved || !mosaicLayouts.has(saved.arrangement.layout_id)) return;
   const { arrangement, name, slot_names: names } = saved;
   mosaicGrid.value = arrangement.layout_id;
   mosaicGap.value = arrangement.bezel_gap;
-  byId("mosaic-compensate").checked = arrangement.compensate;
+  mosaicCompensate.checked = arrangement.compensate;
   byId("mosaic-name").value = name;
   drawSlots(arrangement.slots.map((ref) => ref ? JSON.stringify(ref) : ""), names);
   invalidateMosaic();
@@ -365,22 +476,32 @@ byId("mosaic-save").addEventListener("click", (event) => action(mosaicMessage, a
   mosaicLibrary.value = name;
   notice(mosaicMessage, "Calibration saved.");
 }, event.currentTarget));
-byId("mosaic-preview").addEventListener("click", (event) => action(mosaicMessage, async () => {
+async function renderMosaicDraft() {
   const identity = ++mosaicRequest;
   const arrangement = mosaicBody();
-  const body = { document: canvasBody(), arrangement };
-  const response = await request("preview-draft", { body });
-  const image = await response.blob();
+  const body = { document: { ...canvasBody(), size: draft.size }, arrangement };
+  const { slots, ...shape } = arrangement;
+  let image, coordinates;
+  try {
+    [image, coordinates] = await Promise.all([
+      request("preview-draft", { body }).then((response) => response.blob()),
+      requestMosaicGeometry(shape),
+    ]);
+  } catch (error) {
+    if (identity === mosaicRequest) throw error;
+    return;
+  }
   if (identity !== mosaicRequest) return;
   if (mosaicUrl) URL.revokeObjectURL(mosaicUrl);
   mosaicUrl = URL.createObjectURL(image);
   mosaicImage.src = mosaicUrl;
-  drawMosaicBoxes(arrangement);
+  drawMosaicBoxes(slots, coordinates);
   mosaicFrame.hidden = false;
   notice(mosaicMessage, mosaicPushedSignature === JSON.stringify(body) ? "Preview rendered." : "Draft preview · Push Mosaic to apply.");
-}, event.currentTarget));
+}
+byId("mosaic-preview").addEventListener("click", (event) => action(mosaicMessage, renderMosaicDraft, event.currentTarget));
 byId("mosaic-push").addEventListener("click", (event) => action(mosaicMessage, async () => {
-  const body = { document: canvasBody(), arrangement: mosaicBody() };
+  const body = { document: { ...canvasBody(), size: draft.size }, arrangement: mosaicBody() };
   await editOutput("push-mosaic", body);
   mosaicPushedSignature = JSON.stringify(body);
   notice(mosaicMessage, "Mosaic assigned. Check the pushed slices for delivery status.");
@@ -481,14 +602,25 @@ pluginPanel.addEventListener("toggle", () => { if (pluginPanel.open) action(plug
 
 document.addEventListener("studio-locked", () => {
   authoringEpoch = undefined;
+  dimensionsRequest++;
+  mosaicRequest++;
+  mosaicFrame.hidden = true;
   if (compoundDialog.open) compoundDialog.close();
 });
 document.addEventListener("studio-status", ({ detail: next }) => {
   panelChoices = next.panels.map((panel) => [JSON.stringify(panel.display_ref), panel.name]);
-  setOptions(designerTarget, panelChoices, "Choose a display");
+  setOptions(designerTarget, next.panels.map((panel) => {
+    const size = panel.overlay?.canvas_size;
+    const name = size ? `Screen overlay · ${panel.display_ref.device_key} · ${size.join(" × ")} px` : panel.name;
+    return [JSON.stringify(panel.display_ref), name];
+  }), "Choose a display");
+  if (refreshDesignerTarget.last !== JSON.stringify([designerTarget.value, designerSize()])) refreshDesignerTarget();
   const current = JSON.stringify(panelChoices);
   if (current !== drawSlots.last) {
+    const previousSlots = slotValues();
     drawSlots();
+    const currentSlots = slotValues();
+    if (previousSlots.some((value, index) => value && !currentSlots[index])) invalidateMosaic();
     drawSlots.last = current;
   }
   const nextMosaic = JSON.stringify(next.mosaic);
@@ -535,5 +667,6 @@ document.addEventListener("studio-sources", ({ detail: { sources, catalog: saved
 designer.reset();
 reflectView();
 drawSlots();
+showMosaicDimensions();
 drawPushed(null);
 if (status) document.dispatchEvent(new CustomEvent("studio-status", { detail: status }));

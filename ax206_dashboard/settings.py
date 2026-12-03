@@ -535,7 +535,7 @@ def _display_value(key: str, value: object):
     if key == "frame_rate_cap":
         return _bounded_int(value, 1, 30, "frame rate cap must be from 1 to 30")
     if key == "dim_after_minutes":
-        return _bounded_int(value, 1, 60, "dim when idle must be from 1 to 60 minutes")
+        return _bounded_int(value, 0, 60, "dim when idle must be from 0 to 60 minutes")
     if key == "sleep_behavior":
         return _member(value, SLEEP_BEHAVIORS, "sleep behavior must be clock, off, or keep")
     raise ValueError("unknown display setting")

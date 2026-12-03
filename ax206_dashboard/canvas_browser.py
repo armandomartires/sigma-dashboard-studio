@@ -4,7 +4,7 @@ import tkinter as tk
 from ax206_dashboard.scrollbar import StudioScrollbar
 from PIL import Image, ImageTk
 
-from ax206_dashboard.render import frame_image, render_dashboard
+from ax206_dashboard.render import frame_image, layout_image, render_dashboard
 
 DATA = ('Share Tech Mono', 10)
 NAV = ('Rajdhani', 12, 'bold')
@@ -73,7 +73,8 @@ class CanvasBrowser:
         entry = self.entries[selection[0]]
         try:
             document = self.library.read(entry)
-            image = frame_image(render_dashboard(document['widgets'], 480, 320), 480, 320)
+            image = (frame_image(render_dashboard(document['widgets'], 480, 320), 480, 320)
+                     if document['size'] == [480, 320] else layout_image(document['widgets'], document['size'], (480, 320)))
             photo = ImageTk.PhotoImage(image, master=self.preview)
         except (OSError, ValueError, TypeError) as exc:
             self.preview.configure(image=self.blank)

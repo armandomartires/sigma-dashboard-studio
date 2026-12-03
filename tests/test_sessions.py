@@ -2,6 +2,7 @@
 
 import pytest
 
+from ax206_dashboard import driver
 from ax206_dashboard.driver import DisplaySessions
 
 
@@ -56,6 +57,26 @@ def test_failure_releases_only_affected_panel_and_retry_reopens():
     sessions.show('left', b'retry')
     assert sessions.panels['left'] is not left
     assert right.events == ['open', b'right']
+    sessions.close()
+
+
+def test_unchanged_frame_policy_is_per_panel_and_rechecks_connection(monkeypatch):
+    now = [0]
+    monkeypatch.setattr(driver, 'monotonic', lambda: now[0])
+    sessions = DisplaySessions(Panel)
+    sessions.changed_frames_only = True
+    sessions.show('left', b'frame')
+    sessions.show('left', b'frame')
+    sessions.show('right', b'frame')
+    assert sessions.panels['left'].events == ['open', b'frame']
+    assert sessions.panels['right'].events == ['open', b'frame']
+    now[0] = 5
+    sessions.show('left', b'frame')
+    sessions.show('left', b'new')
+    assert sessions.panels['left'].events == ['open', b'frame', b'frame', b'new']
+    sessions.release('left')
+    sessions.show('left', b'new')
+    assert sessions.panels['left'].events == ['open', b'new']
     sessions.close()
 
 

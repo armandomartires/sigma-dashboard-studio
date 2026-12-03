@@ -3,15 +3,18 @@
 from __future__ import annotations
 
 import queue
+import logging
 import threading
 import time
 from dataclasses import dataclass, field, replace
 from copy import deepcopy
+from datetime import datetime, timezone
 
 from ax206_dashboard.sensors import LiveSystemSampler, source_value, secondary_series_data, sparkline_maximum
 from ax206_dashboard.network_display import interface_contexts, graph_identity
 from ax206_dashboard.mosaic import LANDSCAPE_ORIENTATIONS, MosaicArrangement, push_mosaic
 
+log = logging.getLogger(__name__)
 
 @dataclass
 class _Target:
@@ -42,6 +45,14 @@ class _MosaicTarget:
                 and self.panels[name]['orientation'] in LANDSCAPE_ORIENTATIONS}
 
 
+@dataclass
+class _Identification:
+    send: object
+    status: dict = field(default_factory=lambda: {'phase': 'queued'})
+    cancelled: threading.Event = field(default_factory=threading.Event)
+    worker: threading.Thread | None = None
+
+
 class LiveDashboards:
     def __init__(self, send, sampler_factory=LiveSystemSampler, clock=time.monotonic, *, show_mosaic=None,
                  guarded_send=None, guarded_mosaic=None) -> None:
@@ -61,8 +72,54 @@ class LiveDashboards:
         self._mosaic_results = queue.SimpleQueue()
         self._retry_workers = {}
         self._retry_results = queue.SimpleQueue()
+        self._identifications = {}
+
+    def identify(self, name, send):
+        previous = self._identifications.get(name)
+        if previous is not None and (previous.status['phase'] == 'queued' or
+                                     previous.worker is not None and previous.worker.is_alive()):
+            raise ValueError('Identify is already running on that display.')
+        self._identifications[name] = _Identification(send)
+
+    def identification(self, name):
+        job = self._identifications.get(name)
+        return job.status if job else None
+
+    def cancel_identify(self, name):
+        job = self._identifications.get(name)
+        if job is not None:
+            job.cancelled.set()
+            if job.worker is None and job.status['phase'] == 'queued':
+                job.status = {'phase': 'cancelled'}
+
+    def _tick_identify(self):
+        blocked = set()
+        for name, job in self._identifications.items():
+            if job.status['phase'] == 'queued' and job.worker is None:
+                blocked.add(name)
+                if name not in self.workers and name not in self._mosaic_busy and name not in self._retry_workers:
+                    job.worker = threading.Thread(target=self._send_identification, args=(name, job), daemon=True)
+                    job.worker.start()
+            elif job.worker is not None and job.worker.is_alive():
+                blocked.add(name)
+        return blocked
+
+    @staticmethod
+    def _send_identification(name, job):
+        def flashed():
+            job.status = {'phase': 'flashing', 'flashed_at': datetime.now(timezone.utc).isoformat()}
+
+        try:
+            job.send(flashed, job.cancelled)
+        except Exception:
+            log.exception('Identify failed for %s', name)
+            job.status = {**job.status, 'phase': 'failed'}
+        else:
+            job.status = ({**job.status, 'phase': 'restored', 'restored_at': datetime.now(timezone.utc).isoformat()}
+                          if 'flashed_at' in job.status else {'phase': 'cancelled'})
 
     def start(self, name: str, widgets: list[dict]) -> None:
+        self.cancel_identify(name)
         mosaic = self._mosaic
         if mosaic is not None and (name in mosaic.names() or name in mosaic.pending or name in mosaic.results):
             mosaic.excluded.add(name)
@@ -80,11 +137,15 @@ class LiveDashboards:
         self.stop_targets(tuple(self.targets))
         self._cancel_mosaic()
         self.mosaic_update = None
+        for name in self._identifications:
+            self.cancel_identify(name)
 
     def start_mosaic(self, arrangement, widgets, panels, revision, excluded=(), retrying=(), *, results=None) -> None:
         self._cancel_mosaic()
         mosaic = _MosaicTarget(arrangement, deepcopy(widgets), deepcopy(panels), revision,
                                self.sampler_factory(), (), set(excluded))
+        for name in mosaic.names():
+            self.cancel_identify(name)
         mosaic.inflight = self.stop_targets(mosaic.names())
         mosaic.pending.update(mosaic.excluded.intersection(retrying))
         mosaic.results.update(results or {})
@@ -125,7 +186,7 @@ class LiveDashboards:
         if not names:
             mosaic.due = float('inf')
 
-    def _tick_retries(self, fields):
+    def _tick_retries(self, fields, blocked):
         while not self._retry_results.empty():
             mosaic, name, error = self._retry_results.get_nowait()
             self._retry_workers.pop(name)
@@ -141,7 +202,7 @@ class LiveDashboards:
         mosaic = self._mosaic
         if mosaic is None:
             return
-        for name in mosaic.pending - self._retry_workers.keys() - self._mosaic_busy:
+        for name in mosaic.pending - self._retry_workers.keys() - self._mosaic_busy - blocked:
             arrangement = replace(mosaic.arrangement, slots=tuple(
                 slot if slot == name else '' for slot in mosaic.arrangement.slots
             ))
@@ -157,7 +218,7 @@ class LiveDashboards:
         results = self._render_mosaic(mosaic, arrangement, {name: panel}, fields, inflight, retry=True)
         self._retry_results.put((mosaic, name, results.get(name, 'Retry cancelled.')))
 
-    def _tick_mosaic(self, fields, now):
+    def _tick_mosaic(self, fields, now, blocked):
         if self._mosaic_worker is not None:
             if self._mosaic_worker.is_alive():
                 return
@@ -175,11 +236,14 @@ class LiveDashboards:
         mosaic = self._mosaic
         if mosaic is None or now < mosaic.due:
             return
+        available = mosaic.names() - self._retry_workers.keys()
+        if available and available <= blocked:
+            return
         mosaic.due = now + 1
-        omitted = mosaic.excluded | self._retry_workers.keys()
+        omitted = mosaic.excluded | self._retry_workers.keys() | blocked
         slots = tuple('' if name in omitted else name for name in mosaic.arrangement.slots)
         arrangement = replace(mosaic.arrangement, slots=slots)
-        self._mosaic_busy = mosaic.names() - self._retry_workers.keys()
+        self._mosaic_busy = available - blocked
         self._mosaic_worker = threading.Thread(
             target=self._send_mosaic, args=(mosaic, arrangement, tuple(fields), mosaic.inflight), daemon=True,
         )
@@ -198,10 +262,9 @@ class LiveDashboards:
             if sampler is None:
                 sampler = self.sampler_factory()
             refresh_widgets(widgets, fields, sampler)
-            show = self.show_mosaic
-            if self.guarded_mosaic is not None:
-                show = lambda key, pixels: self.guarded_mosaic(key, pixels, revision, mosaic.cancelled.is_set)
-            return push_mosaic(arrangement, widgets, panels, show,
+            output = None if self.guarded_mosaic is None else (
+                lambda panel, render: self.guarded_mosaic(panel, render, revision, mosaic.cancelled.is_set))
+            return push_mosaic(arrangement, widgets, panels, self.show_mosaic, output=output,
                                inflight=inflight, cancelled=mosaic.cancelled,
                                skip=lambda name: name not in mosaic.pending if retry else name in mosaic.excluded)
         except Exception as exc:
@@ -227,6 +290,15 @@ class LiveDashboards:
             self._mosaic_worker.join(max(0, deadline - time.monotonic()))
         for worker in self._retry_workers.values():
             worker.join(max(0, deadline - time.monotonic()))
+        for job in self._identifications.values():
+            if job.worker is not None:
+                job.worker.join(max(0, deadline - time.monotonic()))
+
+    def refresh_now(self):
+        for target in self.targets.values():
+            target.due = 0
+        if self._mosaic is not None:
+            self._mosaic.due = 0
 
     def tick(self, fields, *, blocked=()) -> list[tuple]:
         """Called on the UI thread. Workers never access Tk or the plugin library."""
@@ -243,10 +315,11 @@ class LiveDashboards:
                 del self.targets[name]
             updates.append((name, error, readings, values))
         now = self.clock()
-        self._tick_retries(fields)
-        self._tick_mosaic(fields, now)
+        identifying = self._tick_identify()
+        self._tick_retries(fields, identifying)
+        self._tick_mosaic(fields, now, identifying)
         mosaic_names = self._mosaic.names() if self._mosaic is not None else set()
-        blocked = set(blocked) | mosaic_names | self._mosaic_busy | self._retry_workers.keys()
+        blocked = set(blocked) | identifying | mosaic_names | self._mosaic_busy | self._retry_workers.keys()
         self.workers = {name: worker for name, worker in self.workers.items() if worker.is_alive()}
         for name, target in list(self.targets.items()):
             if name in blocked or name in self.workers or target.busy or now < target.due:

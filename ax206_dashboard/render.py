@@ -7,6 +7,7 @@ Editor grid, selection handles and simulation effects are never exported.
 from __future__ import annotations
 
 from functools import lru_cache
+from io import BytesIO
 from pathlib import Path
 import math
 from contextlib import contextmanager
@@ -32,7 +33,11 @@ def render_dashboard(widgets: list[dict], width: int = DESIGN_W, height: int = D
     canvas = _RasterCanvas(width, height)
     paint_single(canvas, 0, 0, width, height, widgets)
     image = canvas.image.resize((width, height), Image.Resampling.LANCZOS)
-    out = bytearray(width * height * 2)
+    return image_rgb565(image)
+
+
+def image_rgb565(image):
+    out = bytearray(image.width * image.height * 2)
     rgb = image.tobytes()
     for src in range(0, len(rgb), 3):
         red, green, blue = rgb[src : src + 3]
@@ -41,6 +46,32 @@ def render_dashboard(widgets: list[dict], width: int = DESIGN_W, height: int = D
         out[dst] = value >> 8
         out[dst + 1] = value & 0xFF
     return bytes(out)
+
+
+def layout_image(widgets, canvas_size, output_size):
+    """Render design coordinates into an overlay, fitting saved aspect ratios uniformly."""
+    from ax206_dashboard.screen_overlay import MAX_OVERLAY_PIXELS
+
+    width, height = output_size
+    scale = min(1, math.sqrt(MAX_OVERLAY_PIXELS / (width * height)))
+    width, height = max(1, int(width * scale)), max(1, int(height * scale))
+    fit = min(width / canvas_size[0], height / canvas_size[1])
+    fitted = tuple(max(1, round(axis * fit)) for axis in canvas_size)
+    canvas = _RasterCanvas(*fitted)
+    paint_single(canvas, 0, 0, *fitted, widgets, design_size=tuple(canvas_size))
+    image = canvas.image.resize(fitted, Image.Resampling.LANCZOS)
+    if fitted != (width, height):
+        panel = Image.new('RGB', (width, height), 'black')
+        panel.paste(image, ((width - fitted[0]) // 2, (height - fitted[1]) // 2))
+        image = panel
+    return image
+
+
+def layout_png(widgets, canvas_size, output_size):
+    image = layout_image(widgets, canvas_size, output_size)
+    result = BytesIO()
+    image.save(result, format='PNG', compress_level=1)
+    return result.getvalue(), image.size
 
 
 def frame_image(pixels: bytes, width: int = DESIGN_W, height: int = DESIGN_H) -> Image.Image:

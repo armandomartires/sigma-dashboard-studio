@@ -1496,6 +1496,10 @@ class DesignerPage:
         from tkinter import messagebox
         from ax206_dashboard.canvas_library import canvas_document
         document = canvas_document(document)
+        if document['size'] != [480, 320]:
+            messagebox.showinfo('Open in Browser Studio', 'Open this custom-size canvas in Browser Studio.',
+                                parent=self.canvas.winfo_toplevel())
+            return False
         if self._saved_canvas_signature is None or self._canvas_signature() != self._saved_canvas_signature:
             answer = messagebox.askyesnocancel('Unsaved canvas', 'Save the current canvas before replacing it?',
                                               parent=self.canvas.winfo_toplevel())
@@ -1508,7 +1512,7 @@ class DesignerPage:
         self.history.reset()
         self.selected = document['selected']
         self._choose({self.selected} if self.selected else set(), self.selected)
-        self.zoom = document['zoom']
+        self.zoom = document['zoom'] if document['zoom'] in ZOOMS else ZOOMS[0]
         self.grid.set(document['grid'])
         self.guides.set(document['guides'])
         self.snap.set(document['snap'])

@@ -28,15 +28,17 @@ def present_frame(item, *, text: bool) -> bytes:
     return _transform(pixels, width, height, item.backlight, angle)
 
 
-def dashboard_frame(widgets: list[dict], *, backlight: int = 100, orientation: int = 0) -> bytes:
+def dashboard_frame(widgets: list[dict], *, backlight: int = 100, orientation: int = 0,
+                    canvas_size=(480, 320)) -> bytes:
     """Render the Designer snapshot and apply the target panel's settings."""
 
-    from ax206_dashboard.render import render_dashboard
+    from ax206_dashboard.render import image_rgb565, layout_image, render_dashboard
 
     if orientation not in (0, 90, 180, 270, 360):
         raise ValueError("unsupported orientation")
     width, height = (PHYSICAL_HEIGHT, PHYSICAL_WIDTH) if orientation in (90, 270) else (PHYSICAL_WIDTH, PHYSICAL_HEIGHT)
-    pixels = render_dashboard(widgets, width, height)
+    pixels = (render_dashboard(widgets, width, height) if tuple(canvas_size) == (480, 320)
+              else image_rgb565(layout_image(widgets, canvas_size, (width, height))))
     return _transform(pixels, width, height, backlight, orientation)
 
 

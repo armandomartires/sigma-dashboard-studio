@@ -7,7 +7,7 @@ import math
 import threading
 import time
 from urllib.parse import urlencode
-from urllib.request import Request, urlopen
+from urllib.request import ProxyHandler, Request, build_opener, urlopen
 
 SOURCE = 'OUTDOOR °C'
 
@@ -51,13 +51,13 @@ def initial_state(config, status='CONNECTING'):
 
 
 class WeatherClient:
-    def __init__(self, fetch=None):
+    def __init__(self, fetch=None, *, use_proxy=True):
+        self.open_url = urlopen if use_proxy else build_opener(ProxyHandler({})).open
         self.fetch = fetch or self._json
 
-    @staticmethod
-    def _json(url):
+    def _json(self, url):
         request = Request(url, headers={'User-Agent': 'AX206Dashboard/0.1', 'Accept': 'application/json'})
-        with urlopen(request, timeout=8) as response:
+        with self.open_url(request, timeout=8) as response:
             payload = response.read(1_000_001)
         if len(payload) > 1_000_000:
             raise ValueError('Weather service response is too large.')
@@ -124,12 +124,14 @@ class WeatherFeed:
         self.worker = threading.Thread(target=self._run, daemon=True, name='weather-feed')
         self.worker.start()
 
-    def configure(self, raw):
+    def configure(self, raw, *, client=None):
         config = configuration(raw)
         with self.condition:
-            if config_key(config) == config_key(self.config):
+            if config_key(config) == config_key(self.config) and (client is None or client is self.client):
                 self.config = config
                 return
+            if client is not None:
+                self.client = client
             self.config = config
             self.generation += 1
             self.state = initial_state(config, 'CONNECTING' if config['enabled'] else 'DISABLED')
@@ -153,18 +155,18 @@ class WeatherFeed:
                 if remaining > 0:
                     self.condition.wait(min(remaining, 60))
                     continue
-                config, generation = deepcopy(self.config), self.generation
+                config, generation, client = deepcopy(self.config), self.generation, self.client
                 previous = deepcopy(self.state)
             try:
                 location = previous['location']
                 if config['automatic'] and previous['status'] != 'READING':
-                    location = self.client.detect()
+                    location = client.detect()
                 with self.condition:
                     if generation != self.generation or self.closed:
                         continue
                 if location is None:
                     raise ValueError('Choose a location or enable automatic detection.')
-                number, stamp = self.client.temperature(location)
+                number, stamp = client.temperature(location)
                 state = initial_state(config, 'READING')
                 history = previous['history'] if location_key(location) == location_key(previous['location']) else []
                 state.update(location=location, number=number, updated=stamp, history=(history + [number])[-60:])

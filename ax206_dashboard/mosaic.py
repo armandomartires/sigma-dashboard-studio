@@ -93,7 +93,15 @@ class MosaicArrangement:
         raise ValueError("Unsupported saved mosaic layout.")
 
 
-def push_mosaic(arrangement, widgets, panels, show, *, inflight=(), cancelled=None, skip=None):
+def mosaic_tile_frame(arrangement, index, frame, panel):
+    """Crop an RGB565 canvas and apply the tile's presentation settings."""
+    left, top, right, bottom = arrangement.tile_box(index)
+    stride = arrangement.size[0] * 2
+    pixels = b"".join(frame[y * stride + left * 2:y * stride + right * 2] for y in range(top, bottom))
+    return _transform(pixels, PHYSICAL_WIDTH, PHYSICAL_HEIGHT, panel["backlight"], panel["orientation"])
+
+
+def push_mosaic(arrangement, widgets, panels, show, *, inflight=(), cancelled=None, skip=None, output=None):
     """Render one device-depth snapshot and send its assigned landscape slices.
 
     Panels are keyed by saved name. Each result is None on success or a
@@ -120,17 +128,19 @@ def push_mosaic(arrangement, widgets, panels, show, *, inflight=(), cancelled=No
     frame = memoryview(render_dashboard(widgets, width, height))
     for worker in inflight:
         worker.join()
-    stride = width * 2
     for index, name, panel in targets:
-        left, top, right, bottom = arrangement.tile_box(index)
-        pixels = b"".join(frame[y * stride + left * 2:y * stride + right * 2] for y in range(top, bottom))
         try:
-            pixels = _transform(pixels, PHYSICAL_WIDTH, PHYSICAL_HEIGHT, panel["backlight"], panel["orientation"])
             if cancelled is not None and cancelled.is_set():
                 break
             if skip is not None and skip(name):
                 continue
-            show(panel["key"], pixels)
+            if output is not None:
+                output(panel, lambda effective: mosaic_tile_frame(arrangement, index, frame, effective))
+            else:
+                pixels = mosaic_tile_frame(arrangement, index, frame, panel)
+                if cancelled is not None and cancelled.is_set():
+                    break
+                show(panel["key"], pixels)
         except Exception as exc:
             results[name] = str(exc) or type(exc).__name__
         else:
