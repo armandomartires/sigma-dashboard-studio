@@ -1,0 +1,47 @@
+plugins {
+    id 'com.android.application' version '8.8.2'
+    id 'com.chaquo.python' version '17.2.0'
+}
+
+android {
+    namespace 'com.sigmarecon.dashboarddisplay'
+    compileSdk 35
+
+    defaultConfig {
+        applicationId 'com.sigmarecon.dashboarddisplay'
+        minSdk 24
+        targetSdk 34
+        versionCode 1
+        versionName '0.1-prototype'
+        ndk { abiFilters 'arm64-v8a', 'x86_64' }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}
+
+def stagedPython = layout.buildDirectory.dir('display-python')
+def stageDisplayPython = tasks.register('stageDisplayPython', Sync) {
+    from rootProject.file('../../ax206_dashboard')
+    include '__init__.py', 'agent_manage.py', 'agent_transport.py', 'compatibility.py', 'driver.py',
+            'log.py', 'mobile_display.py', 'pairing.py', 'protocol_error.py', 'service_names.py', 'state_json.py'
+    into stagedPython.map { it.dir('ax206_dashboard') }
+}
+
+chaquopy {
+    defaultConfig {
+        version '3.14'
+        pyc { src = false }
+    }
+    sourceSets {
+        main { srcDir stagedPython.get().asFile }
+    }
+}
+
+tasks.configureEach {
+    if (name.startsWith('merge') && name.endsWith('PythonSources')) {
+        dependsOn stageDisplayPython
+    }
+}

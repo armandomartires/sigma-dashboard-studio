@@ -4,6 +4,7 @@ from dataclasses import asdict, dataclass, field
 import json
 import os
 from pathlib import Path
+import sys
 from tempfile import NamedTemporaryFile
 from uuid import UUID, uuid4
 
@@ -39,11 +40,30 @@ def _write_new_json(path, document):
             output.write(text)
         if os.name == 'nt':
             temporary.rename(path)  # Windows declines to replace an existing destination.
+        elif hasattr(sys, 'getandroidapilevel'):
+            _publish_android_json(temporary, path)
         else:
             path.hardlink_to(temporary)
     finally:
         if temporary is not None:
             temporary.unlink(missing_ok=True)
+
+
+def _publish_android_json(temporary, path):
+    # Android app sandboxes can deny hard links. Serialize the existence check
+    # and atomic rename with a persistent lock file, released on process exit.
+    from fcntl import LOCK_EX, flock
+
+    lock_path = path.with_suffix(path.suffix + '.lock')
+    flags = os.O_CREAT | os.O_WRONLY | os.O_NOFOLLOW
+    with os.fdopen(os.open(lock_path, flags, 0o600), 'wb') as lock:
+        flock(lock, LOCK_EX)
+        try:
+            path.lstat()
+        except FileNotFoundError:
+            temporary.replace(path)
+        else:
+            raise FileExistsError(path)
 
 
 def _read_agent_id(path):
