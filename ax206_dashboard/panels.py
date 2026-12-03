@@ -16,6 +16,7 @@ class PanelSighting:
     key: str
     serial: str
     location: str
+    firmware: str | None = None
 
     def line(self) -> str:
         who = f"serial {self.serial}" if self.serial else "no serial"
@@ -61,7 +62,10 @@ def sighting_from_device(device) -> PanelSighting:
     if address:
         parts.append(f"address {address}")
     location = " ".join(parts) if parts else "location unknown"
-    return PanelSighting(key=panel_key(serial, bus, port), serial=serial, location=location)
+    release = getattr(device, "bcdDevice", None)
+    digits = f"{release:04x}" if type(release) is int and 0 < release <= 0xffff else ""
+    firmware = f"{int(digits[:2])}.{digits[2:]}" if digits.isdecimal() else None
+    return PanelSighting(key=panel_key(serial, bus, port), serial=serial, location=location, firmware=firmware)
 
 
 def _serial_of(device) -> str:

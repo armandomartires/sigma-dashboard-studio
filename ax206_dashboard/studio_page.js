@@ -93,6 +93,9 @@ function buttons() {
   for (const control of byId("panels").querySelectorAll("[data-identify-display]")) {
     control.setAttribute("aria-disabled", busy || !connected || control.dataset.available !== "true");
   }
+  for (const control of byId("panels").querySelectorAll("[data-reconnect-display]")) {
+    control.disabled = busy || !connected || control.dataset.enabled === "false";
+  }
   for (const control of byId("panels").querySelectorAll("[data-display-setting]")) {
     control.disabled = !connected || control.dataset.attached === "false";
     control.setAttribute("aria-disabled", control.disabled || busy);
@@ -424,12 +427,18 @@ function createDisplayCard(panel, key, host) {
     [isAx206 ? "USB path" : "Device key", panel.display_ref.device_key],
     ["Resolution", panel.width && panel.height ? `${panel.width} × ${panel.height}` : "Unavailable"],
     ["Panel", isAx206 ? "AX206 · RGB565" : panel.display_ref.driver],
+    ["Firmware", panel.firmware ?? "Unavailable"],
   ];
   for (const [label, value] of values) {
     const field = document.createElement("div");
     field.append(text("dt", label, "display-caption"), text("dd", value));
+    if (label === "Firmware" && panel.firmware) field.title = "USB device release";
     specs.append(field);
   }
+  const fps = text("dd", "");
+  const rate = document.createElement("div");
+  rate.append(text("dt", "FPS", "display-caption"), fps);
+  specs.append(rate);
   const settings = panel.overlay ? overlaySettings(panel) : displaySettings(panel);
   const include = document.createElement("input");
   include.type = "checkbox";
@@ -479,11 +488,18 @@ function createDisplayCard(panel, key, host) {
     }
   });
   if (!panel.overlay) actions.append(identify);
+  const reconnect = text("button", "Reconnect");
+  reconnect.type = "button";
+  reconnect.dataset.reconnectDisplay = key;
+  reconnect.dataset.enabled = panel.overlay?.enabled !== false;
+  reconnect.setAttribute("aria-label", `Reconnect ${panel.name}`);
+  reconnect.addEventListener("click", () => command("reconnect-display", panel));
+  actions.append(reconnect);
   actions.append(remove);
   node.append(header, state, frame, specs, settings, dashboardAssignment(panel));
   if (!panel.overlay) node.append(selection);
   node.append(error, actions, identifyStatus);
-  return { node, screen, error, remove, identify, identifyStatus, flash, include };
+  return { node, screen, error, remove, identify, identifyStatus, flash, include, fps, reconnect };
 }
 
 function showIdentification(card, panel) {
@@ -581,8 +597,9 @@ function showStatus(next) {
   const focusedSetting = focused?.dataset.displaySetting;
   const focusedIdentify = focused?.dataset.identifyDisplay;
   const focusedInclude = focused?.dataset.includeMosaic;
+  const focusedReconnect = focused?.dataset.reconnectDisplay;
   const focusedAssignment = ["[data-display-design]", "[data-display-assign]"].find(selector => focused?.matches(selector));
-  const focusedDisplay = focused?.dataset.removeDisplay || focusedIdentify || focusedInclude ||
+  const focusedDisplay = focused?.dataset.removeDisplay || focusedIdentify || focusedInclude || focusedReconnect ||
     ((focusedSetting || focusedAssignment) && focused.closest(".display-card")?.dataset.displayKey);
   byId("display-count").textContent = panels.filter((panel) => panel.attached).length;
   byId("display-total").textContent = ` / ${panels.length}`;
@@ -598,7 +615,7 @@ function showStatus(next) {
     keep.add(key);
     const host = agents.find((agent) => agent.agent_id === panel.display_ref.agent_id)?.hostname ||
       (panel.display_ref.agent_id === status.agent.agent_id ? "Local" : "Paired");
-    const { write_error, last_write: _lastWrite, identify_available: _canIdentify,
+    const { write_error, fps, last_write: _lastWrite, identify_available: _canIdentify,
       identification: _identification, ...stablePanel } = panel;
     const signature = JSON.stringify([status.epoch, stablePanel, host]);
     let card = displayCards.get(key);
@@ -615,6 +632,8 @@ function showStatus(next) {
     }
     card.error.textContent = write_error || "";
     card.error.hidden = !write_error;
+    const reportedRate = typeof fps === "number" ? fps.toFixed(1) : "Unavailable";
+    if (card.fps.textContent !== reportedRate) card.fps.textContent = reportedRate;
     showIdentification(card, panel);
     const atPosition = inventory.children[index];
     if (card.node !== atPosition) inventory.insertBefore(card.node, atPosition || null);
@@ -632,7 +651,7 @@ function showStatus(next) {
     const card = displayCards.get(focusedDisplay);
     const replacement = focusedAssignment ? card?.node.querySelector(focusedAssignment)
       : focusedSetting ? card?.node.querySelector(`[data-display-setting="${focusedSetting}"]`)
-      : focusedIdentify ? card?.identify : focusedInclude ? card?.include : card?.remove;
+      : focusedIdentify ? card?.identify : focusedInclude ? card?.include : focusedReconnect ? card?.reconnect : card?.remove;
     ((replacement && !replacement.disabled) ? replacement : byId("output-title")).focus({ preventScroll: true });
   }
   showDisplayActivity(agents, panels);
@@ -778,11 +797,12 @@ async function command(action, panel, changes) {
   const removing = action === "remove-display";
   const configuring = action === "configure-display";
   const identifying = action === "identify-display";
+  const reconnecting = action === "reconnect-display";
   const addingOverlay = action === "add-screen-overlay";
   const configuringOverlay = action === "configure-screen-overlay";
-  const displayAction = removing || configuring || identifying || configuringOverlay || (action === "push" && panel);
+  const displayAction = removing || configuring || identifying || reconnecting || configuringOverlay || (action === "push" && panel);
   const feedback = byId(addingOverlay ? "screen-overlay-status" : displayAction ? "display-action-status" : "action-status");
-  if (removing || configuring || identifying || addingOverlay || configuringOverlay) body.display_ref = panel.display_ref;
+  if (removing || configuring || identifying || reconnecting || addingOverlay || configuringOverlay) body.display_ref = panel.display_ref;
   if (configuring || configuringOverlay) body.changes = changes;
   if (action === "push") {
     body.display_ref = panel?.display_ref || status.panels.find((row) => JSON.stringify(row.display_ref) === target.value)?.display_ref;
@@ -798,6 +818,7 @@ async function command(action, panel, changes) {
     "remove-display": ["Removing display…", `Removed “${panel?.name}”.`],
     "configure-display": ["Saving display settings…", `Saved settings for “${panel?.name}”.`],
     "identify-display": ["Requesting Identify…", ""],
+    "reconnect-display": ["Checking display connection…", "Display found. Any interrupted assignment has been queued to retry."],
     "add-screen-overlay": ["Adding screen overlay…", "Screen overlay added."],
     "configure-screen-overlay": ["Saving overlay settings…", "Overlay settings saved."],
   };

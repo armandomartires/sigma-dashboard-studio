@@ -30,6 +30,9 @@ from ax206_dashboard.studio_mosaic import StudioMosaic
 from ax206_dashboard.protocol_error import StudioError
 
 
+FPS_WINDOW = 5
+
+
 def _now():
     return datetime.now(timezone.utc).isoformat()
 
@@ -49,6 +52,7 @@ class StudioAPI:
         self.mosaic = StudioMosaic(self, state)
         self.epoch = str(uuid4())
         self.attached = set()
+        self.firmware = {}
         self.writes = {}
         self.commands = Queue(maxsize=16)
         self.accepted = OrderedDict()
@@ -62,6 +66,10 @@ class StudioAPI:
     @property
     def fields(self):
         return self.plugins.fields if self.plugins is not None else self.initial_fields
+
+    def update_inventory(self, displays):
+        self.attached = {item.sighting.key for item in displays}
+        self.firmware = {item.sighting.key: item.sighting.firmware for item in displays if item.sighting.firmware}
 
     def publish(self, *, attached=None, frames=(), mosaic=None):
         """Called by the service loop. Readers only see complete snapshots."""
@@ -85,6 +93,7 @@ class StudioAPI:
         overlays = state.get('screen_overlays', {})
         available_monitors = []
         visible = set()
+        cutoff = time.monotonic() - FPS_WINDOW
         for name, saved_panel in self.panels.items():
             panel = self.assignments.present_panel(saved_panel)
             key = panel['key']
@@ -109,6 +118,10 @@ class StudioAPI:
                          'identify_available': bool(local_ax206 and attached and write.get('last_write')
                                                     and not write.get('write_error')),
                          'identification': self.assignments.identification(name),
+                         'firmware': self.firmware.get(panel['key']),
+                         'fps': round(sum(stamp > cutoff for stamp in write.get('frames', ())) / FPS_WINDOW, 1)
+                         if attached and mode and write.get('write_error') is None
+                         and self.assignments.overlay_enabled(panel['key']) else None,
                          'assignment_revision': target['revision'] if target else mosaic_state['revision'] if mode else None,
                          'width': dimensions[0], 'height': dimensions[1],
                          'backlight': panel['backlight'], 'orientation': panel['orientation'],
@@ -142,17 +155,22 @@ class StudioAPI:
         previous = self.writes.get(name, {})
         transfer = previous.get('transfer')
         last_write = previous.get('last_write')
+        frames = previous.get('frames')
+        if frames is None:
+            frames = deque(maxlen=256)
         if error is None:
             panel = self.panels.get(name)
             current = None
+            local_transfer = None
             if panel and self.agent.display_ref(panel['key']).agent_id == self.agent.agent_id:
                 local_transfer = getattr(self.agent, 'last_display_transfer', None)
                 if local_transfer is not None:
                     current = local_transfer(panel['key'])
-            if current is None or current != transfer:
+            if local_transfer is None or (current is not None and current != transfer):
                 last_write = _now()
+                frames.append(time.monotonic())
             transfer = current
-        self.writes[name] = {'last_write': last_write, 'transfer': transfer,
+        self.writes[name] = {'last_write': last_write, 'transfer': transfer, 'frames': frames,
                              'write_error': 'The driver could not deliver a frame.' if error else None}
 
     def status(self):
@@ -326,7 +344,7 @@ class StudioAPI:
                   'configure-display': {'display_ref', 'changes'},
                   'identify-display': {'display_ref'},
                   'remove-display': {'display_ref'}, 'stop': set(), 'add-screen-overlay': {'display_ref'},
-                  'configure-screen-overlay': {'display_ref', 'changes'}}
+                  'configure-screen-overlay': {'display_ref', 'changes'}, 'reconnect-display': {'display_ref'}}
         expected = {'epoch', 'revision'} | fields[action]
         if (set(data) != expected or not isinstance(data['epoch'], str) or
                 type(data['revision']) is not int or data['revision'] < 0 or
@@ -428,6 +446,15 @@ class StudioAPI:
                             raise StudioError(503, 'display_settings_failed', 'The engine could not save display settings.') from exc
                         if previous_revision != self.assignments.state['revision']:
                             self.writes.pop(panel['name'], None)
+                    elif action == 'reconnect-display':
+                        panel = self.panel(data['display_ref'])
+                        if not self.assignments.overlay_enabled(panel['key']):
+                            raise StudioError(409, 'overlay_disabled', 'Turn on Show overlay before reconnecting.')
+                        self.update_inventory(self.agent.discover_displays())
+                        if panel['key'] not in self.attached:
+                            self.publish()
+                            raise StudioError(409, 'display_offline', 'The display is still offline. Check its connection and retry.')
+                        self.assignments.retry_attached({panel['key']})
                     elif action == 'identify-display':
                         panel = self.panel(data['display_ref'])
                         reference = self.agent.display_ref(panel['key'])

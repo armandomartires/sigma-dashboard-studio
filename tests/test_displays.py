@@ -24,15 +24,17 @@ def _device(**overrides):
 
 
 def test_port_is_the_key_when_two_panels_share_a_serial() -> None:
-    seen = sighting_from_device(_device(serial_number="20201115", address=99))
+    seen = sighting_from_device(_device(serial_number="20201115", address=99, bcdDevice=0x0210))
     assert seen.key == "port:2:8.4"
     assert seen.serial == "20201115"
     assert seen.location == "bus 2 port 8.4 address 99"
+    assert seen.firmware == "2.10"
     assert panel_key("20201115", "9", "1") == "port:9:1"
     assert panel_key("20201115", "", "") == "serial:20201115"
     other = sighting_from_device(_device(serial_number="20201115", port_numbers=(8, 1)))
     assert suggested_name(seen, [seen, other]) == "port 8.4"
     assert suggested_name(seen, [seen]) == "20201115"
+    assert other.firmware is None
 
 
 def test_a_panel_without_a_serial_uses_the_bus_and_port() -> None:

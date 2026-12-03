@@ -231,7 +231,7 @@ class StudioHandler(BaseHTTPRequestHandler):
                 return self.send(200, server.pairing.revoke(self.body().get('agent_id')))
             raise StudioError(404, 'not_found', 'This pairing resource does not exist.')
         if self.command == 'POST' and resource in ('push', 'stop', 'push-draft', 'push-mosaic', 'retry-slice',
-                                                   'remove-display', 'configure-display', 'identify-display',
+                                                   'remove-display', 'configure-display', 'identify-display', 'reconnect-display',
                                                    'add-screen-overlay', 'configure-screen-overlay'):
             key = self.headers.get('Idempotency-Key', '')
             if not COMMAND_ID.fullmatch(key):

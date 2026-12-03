@@ -345,6 +345,17 @@ async function checkScreenOverlay({ send, evaluate }) {
   await waitFor("overlay card added", () => evaluate(`${overlay}?.overlay.enabled && !document.getElementById("screen-overlay-dialog").open`));
   await checkNoOverflow(evaluate, "overlay card", 320);
   const firstPanel = 'status.panels.find(panel => panel.display_ref.device_key === "port:2:8.1")';
+  await waitFor("live firmware and frame rate on the AX206 card", () => evaluate(`
+    (${firstPanel})?.firmware === "2.10" && (${firstPanel})?.fps > 0 &&
+    [...document.querySelectorAll(".display-specs")].some(spec => spec.textContent.includes("Firmware2.10") && spec.textContent.includes("FPS"))`));
+  await evaluate(`(() => {
+    const key = JSON.stringify(${firstPanel}.display_ref);
+    const card = [...document.querySelectorAll(".display-card")].find(node => node.dataset.displayKey === key);
+    card.querySelector("[data-reconnect-display]").click();
+    return true;
+  })()`);
+  await waitFor("AX206 reconnect acknowledgement", () => evaluate(
+    '!busy && document.getElementById("display-action-status").textContent.startsWith("Display found.")'));
   const previousRevision = await evaluate(`${firstPanel}.assignment_revision`);
   assert.equal(await evaluate('document.querySelectorAll("[data-display-design]").length'), 3);
   await evaluate(`(() => {
