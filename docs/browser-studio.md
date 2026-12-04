@@ -56,9 +56,12 @@ service and live in its private `state/browser-settings.json`.
   Idle dimming caps output at 25% after 1–60 minutes without input on the
   Windows console. Set the interval to 0 to disable it. Keep the Browser
   Studio tray running on the host if Windows does not provide an idle reading
-  to the service. The night schedule caps output at 10% from 23:00 through
-  06:59 in the service host’s local time. Each cap respects a panel’s lower
-  saved setting and applies to individual dashboards and Mosaic slices.
+  to the service. Set the night schedule’s start time, end time, and brightness
+  cap in the service host’s local time. The time selectors are available while
+  the schedule is enabled. It defaults to 23:00–07:00 and 10%.
+  An earlier end time runs the schedule overnight. Matching times leave the
+  schedule inactive. Brightness respects the lowest active cap and applies to
+  individual dashboards and Mosaic slices.
   Default backlight applies to local AX206 panels without an explicit Studio
   brightness override. Choose Per display to use the saved panel brightness.
   The frame rate cap limits scheduled dashboard and Mosaic output to 1–30 FPS.

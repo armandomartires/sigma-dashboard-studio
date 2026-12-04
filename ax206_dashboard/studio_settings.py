@@ -7,8 +7,8 @@ from ax206_dashboard.about import about_facts, licence_lines
 from ax206_dashboard.protocol_error import StudioError
 from ax206_dashboard.service_data import _reject_links
 from ax206_dashboard.settings import (
-    APPEARANCE_DEFAULTS, DISPLAY_DEFAULTS, LOGGING_DEFAULTS, PER_DISPLAY_BACKLIGHT, PRIVACY_DEFAULTS,
-    _parsed,
+    APPEARANCE_DEFAULTS, DISPLAY_DEFAULTS, LOGGING_DEFAULTS, NIGHT_SCHEDULE_DEFAULTS,
+    PER_DISPLAY_BACKLIGHT, PRIVACY_DEFAULTS, _bounded_int, _parsed,
 )
 from ax206_dashboard.state_json import read_json, write_json
 from ax206_dashboard.studio_library import revision
@@ -23,7 +23,7 @@ SECTIONS = {
     'displays': {'reconnect_displays': DISPLAY_DEFAULTS['reconnect_displays'],
                  'default_backlight': PER_DISPLAY_BACKLIGHT, 'frame_rate_cap': 1,
                  'changed_frames_only': False, 'dim_after_minutes': 0, 'night_schedule': False,
-                 'sleep_behavior': 'keep', 'shutdown_timestamp': False},
+                 'sleep_behavior': 'keep', 'shutdown_timestamp': False, **NIGHT_SCHEDULE_DEFAULTS},
     'privacy': {key: PRIVACY_DEFAULTS[key] for key in ('allow_remote_sources', 'proxy_mode')},
     'logging': {**{key: LOGGING_DEFAULTS[key] for key in ('max_file_mb', 'keep_days', 'log_usb_traffic')},
                 'logging_level': 'INFO'},
@@ -99,6 +99,15 @@ class StudioSettings:
             if not isinstance(values['shutdown_timestamp'], bool):
                 raise ValueError('Shutdown timestamp must be true or false.')
             parsed['shutdown_timestamp'] = values['shutdown_timestamp']
+        for key in ('night_start', 'night_end'):
+            if key in values:
+                value = values[key]
+                if not isinstance(value, str) or not re.fullmatch(r'(?:[01][0-9]|2[0-3]):[0-5][0-9]', value):
+                    raise ValueError('Enter a night schedule time from 00:00 to 23:59.')
+                parsed[key] = value
+        if 'night_brightness_cap' in values:
+            parsed['night_brightness_cap'] = _bounded_int(values['night_brightness_cap'], 0, 100,
+                                                        'Night brightness cap must be from 0 to 100%.')
         return {key: parsed[key] for key in values}
 
     @staticmethod

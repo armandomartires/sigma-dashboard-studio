@@ -77,6 +77,29 @@ def test_sleep_clock_and_hold_modes_use_the_local_output_size():
     assert power.state.frame(panel, lambda _: None) is None
 
 
+def test_night_schedule_uses_local_minute_boundaries_and_updates_its_cap():
+    local = [datetime(2026, 12, 1, 21, 14)]
+    power = DisplayPower(local_time=lambda: local[0], idle_seconds=lambda: 120)
+    settings = {**DEFAULTS, 'night_schedule': True, 'night_start': '21:15', 'night_end': '06:20',
+                'night_brightness_cap': 35}
+
+    def at(hour, minute, **changes):
+        local[0] = local[0].replace(hour=hour, minute=minute)
+        redraw = power.update({**settings, **changes}, {'panel'})
+        return power.state.mode, power.state.level, redraw
+
+    assert at(21, 14) == ('normal', None, False)
+    assert at(21, 15) == ('night', 35, True)
+    assert at(0, 0) == ('night', 35, False)
+    assert at(6, 19, night_brightness_cap=15) == ('night', 15, True)
+    assert at(6, 20) == ('normal', None, True)
+    daytime = {'night_start': '12:00', 'night_end': '13:30'}
+    assert at(12, 0, **daytime) == ('night', 35, True)
+    assert at(12, 30, **daytime, dim_after_minutes=1) == ('night', 25, True)
+    assert at(13, 30, **daytime) == ('normal', None, True)
+    assert at(12, 0, night_start='12:00', night_end='12:00') == ('normal', None, False)
+
+
 @pytest.mark.parametrize('mode', ['sleep-clock', 'shutdown-clock'])
 def test_timestamp_brightness_honors_the_lowest_cap(monkeypatch, mode):
     monkeypatch.setattr(display_power, 'dashboard_frame', lambda _, *, backlight, orientation: backlight)

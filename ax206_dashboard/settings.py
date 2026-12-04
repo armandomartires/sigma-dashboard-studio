@@ -88,6 +88,7 @@ DISPLAY_TOGGLES = (
 SLEEP_BEHAVIORS = ("clock", "off", "keep")
 # Stored only. Nothing here writes backlight, frame rate, or sleep behavior to a panel.
 PER_DISPLAY_BACKLIGHT = -1
+NIGHT_SCHEDULE_DEFAULTS = {"night_start": "23:00", "night_end": "07:00", "night_brightness_cap": 10}
 DISPLAY_DEFAULTS = {
     "default_backlight": 80,
     "frame_rate_cap": 10,

@@ -236,23 +236,42 @@ async function checkStudioSettings({ send, evaluate }) {
   await evaluate('document.querySelector(\'#settings-navigation a[href="#settings/displays"]\').click(); true');
   await waitFor("display settings", () => evaluate('!document.querySelector("#setting-default_backlight").closest("section").hidden'));
   assert.equal(await evaluate('document.querySelector("#setting-default_backlight").getAttribute("aria-valuetext")'), "Per display");
-  for (const [key, value] of [["default_backlight", 65], ["frame_rate_cap", 4]]) {
+  assert.equal(await evaluate('document.querySelector("#setting-night_start").type'), "time");
+  assert.equal(await evaluate('document.querySelector("#setting-night_start").value'), "23:00");
+  assert.equal(await evaluate('document.querySelector("#setting-night_end").value'), "07:00");
+  const nightTimes = '[...document.querySelectorAll("#setting-night_start, #setting-night_end")]';
+  assert.equal(await evaluate(`${nightTimes}.every(input => input.disabled)`), true);
+  assert.equal(await evaluate('document.querySelector("#setting-night_brightness_cap").disabled'), false);
+  const toggleNight = async enabled => {
+    await evaluate('document.querySelector("#setting-night_schedule").click(); true');
+    await waitFor("night schedule switch", () => evaluate(`studioPreferences.night_schedule === ${enabled} && !settingsBusy &&
+      ${nightTimes}.every(input => input.disabled === ${!enabled})`));
+  };
+  await toggleNight(true);
+  for (const [key, value] of [["default_backlight", 65], ["frame_rate_cap", 4],
+    ["night_start", "21:30"], ["night_end", "06:45"], ["night_brightness_cap", 18]]) {
     await evaluate(`(() => {
-      const slider = document.getElementById("setting-${key}");
-      if (slider.disabled) throw new Error("Output slider is disabled");
-      slider.value = ${value};
-      slider.dispatchEvent(new Event("change"));
+      const input = document.getElementById("setting-${key}");
+      if (input.disabled) throw new Error("Display setting is disabled");
+      input.value = ${JSON.stringify(value)};
+      input.dispatchEvent(new Event("change"));
       return true;
     })()`);
-    await waitFor(key + " saved", () => evaluate(`studioPreferences.${key} === ${value} && !settingsBusy`));
+    await waitFor(key + " saved", () => evaluate(`studioPreferences.${key} === ${JSON.stringify(value)} && !settingsBusy`));
   }
+  await toggleNight(false);
+  assert.deepEqual(await evaluate(`${nightTimes}.map(input => input.value)`), ["21:30", "06:45"]);
+  await toggleNight(true);
+  assert.deepEqual(await evaluate(`${nightTimes}.map(input => input.value)`), ["21:30", "06:45"]);
   assert.equal(await evaluate('document.querySelector("#setting-sleep_behavior option[value=clock]").textContent'), "Show ‘Sleeping since’");
   await waitFor("shutdown control", () => evaluate('!document.querySelector("#setting-shutdown_timestamp").disabled'));
   await evaluate('document.querySelector("#setting-shutdown_timestamp").click(); true');
   await waitFor("shutdown timestamp saved", () => evaluate('studioPreferences.shutdown_timestamp === true && !settingsBusy'));
   await evaluate('document.querySelector("#settings-displays-heading").closest("section").querySelector(".settings-reset").click(); true');
   await waitFor("display defaults", () => evaluate(`studioPreferences.default_backlight === -1 && studioPreferences.frame_rate_cap === 1 &&
-    studioPreferences.shutdown_timestamp === false && !settingsBusy`));
+    studioPreferences.shutdown_timestamp === false && !studioPreferences.night_schedule && studioPreferences.night_start === "23:00" &&
+    studioPreferences.night_end === "07:00" && studioPreferences.night_brightness_cap === 10 && !settingsBusy &&
+    ${nightTimes}.every(input => input.disabled)`));
   await evaluate('document.querySelector(\'#settings-navigation a[href="#settings/logging"]\').click(); true');
   await waitFor("live log", () => evaluate('document.querySelector(".settings-tail").textContent.includes("Service initialized")'));
   assert.deepEqual(await evaluate(`(async () => {

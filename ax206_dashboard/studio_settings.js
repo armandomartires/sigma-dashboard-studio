@@ -52,7 +52,7 @@ function paintSettingsRange(input, readout, key, value, unit) {
 }
 
 function settingRow(key, label, options = {}) {
-  const { choices, range, hint, initial, fixed, tiles, capability, onChange } = options;
+  const { choices, range, hint, initial, fixed, tiles, capability, inputType, onChange } = options;
   const row = text("div", "", "setting-row");
   const inputs = [];
   function commit(value) {
@@ -93,6 +93,9 @@ function settingRow(key, label, options = {}) {
       readout = text("span", "", "settings-range-value");
       caption.append(readout);
       input.addEventListener("input", () => paintSettingsRange(input, readout, key, input.value, range[2]));
+    } else if (inputType === "time") {
+      input.type = "time";
+      input.required = true;
     } else {
       input.type = typeof initial === "string" ? "text" : "checkbox";
       if (input.type === "text") {
@@ -222,11 +225,16 @@ settingsGroup("displays", "Output",
     hint: "On Windows shutdown, sends the local date and time if USB is still available. The image can stay visible on powered USB ports." }));
 settingsGroup("displays", "USB behaviour",
   settingRow("reconnect_displays", "Reconnect displays automatically", { hint: "Retry assigned displays when the engine finds them again." }),
-  settingRow("night_schedule", "Night schedule · 23:00 to 07:00", {
-    hint: "Caps local AX206 brightness at 10% using the service host’s local time." }),
   settingRow("changed_frames_only", "Only send changed frames", {
     hint: "Reduces USB writes to local AX206 panels. A periodic full write checks the connection.",
   }));
+settingsGroup("displays", "Night schedule",
+  settingRow("night_schedule", "Enable night schedule", {
+    hint: "Uses the service host’s local time. If the end is earlier than the start, the schedule runs overnight. Equal times leave it inactive." }),
+  settingRow("night_start", "Start time", { inputType: "time" }),
+  settingRow("night_end", "End time", { inputType: "time" }),
+  settingRow("night_brightness_cap", "Brightness cap", { range: [0, 100, "%"],
+    hint: "Caps local AX206 brightness during the schedule. Lower panel or idle brightness still applies." }));
 const displayPowerNote = text("p", "", "settings-hint");
 displayPowerNote.setAttribute("role", "status");
 settingsPanels.get("displays").body.append(displayPowerNote);
@@ -313,8 +321,9 @@ function syncSettingsControls({ updateValues = true } = {}) {
     if (key === "start_with_os") continue;
     const value = key === "logging_level" ? settingsSnapshot?.effective_logging_level
       : prefs[key] ?? settingsSnapshot?.[key] ?? initial;
+    const nightTimeDisabled = (key === "night_start" || key === "night_end") && !prefs.night_schedule;
     for (const input of inputs) {
-      input.disabled = (fixed && !input.readOnly) || settingsBusy || !settingsSnapshot ||
+      input.disabled = (fixed && !input.readOnly) || settingsBusy || !settingsSnapshot || nightTimeDisabled ||
         (capability === "desktop" && !settingsSnapshot?.desktop_available) ||
         (capability && capability !== "desktop" && !status?.display_power?.[capability]);
       if (key === "logging_level") {

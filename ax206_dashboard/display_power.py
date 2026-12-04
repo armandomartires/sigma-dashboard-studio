@@ -6,12 +6,21 @@ from threading import Event, Lock
 from time import monotonic
 
 from ax206_dashboard.present import PHYSICAL_HEIGHT, PHYSICAL_WIDTH, dashboard_frame
+from ax206_dashboard.settings import NIGHT_SCHEDULE_DEFAULTS
 
 IDLE_LEVEL = 25
-NIGHT_LEVEL = 10
 TIMESTAMP_LEVEL = 25
 BLACK_FRAME = bytes(PHYSICAL_WIDTH * PHYSICAL_HEIGHT * 2)
 TRANSITION_FRAME_MODES = ('sleep-clock', 'sleep-off', 'shutdown-clock')
+
+
+def _night_active(local, preferences):
+    start = preferences.get('night_start', NIGHT_SCHEDULE_DEFAULTS['night_start'])
+    end = preferences.get('night_end', NIGHT_SCHEDULE_DEFAULTS['night_end'])
+    current = f'{local.hour:02}:{local.minute:02}'
+    if start <= end:
+        return start <= current < end
+    return current >= start or current < end
 
 
 @dataclass(frozen=True)
@@ -97,10 +106,11 @@ class DisplayPower:
         local = timestamp or self.local_time()
         threshold = preferences['dim_after_minutes'] * 60
         mode, level = 'normal', None
-        if preferences['night_schedule'] and (local.hour >= 23 or local.hour < 7):
-            mode, level = 'night', NIGHT_LEVEL
-        elif threshold and self.idle is not None and self.idle >= threshold and not transition:
+        if threshold and self.idle is not None and self.idle >= threshold and not transition:
             mode, level = 'idle', IDLE_LEVEL
+        if preferences['night_schedule'] and _night_active(local, preferences):
+            cap = preferences.get('night_brightness_cap', NIGHT_SCHEDULE_DEFAULTS['night_brightness_cap'])
+            mode, level = 'night', cap if level is None else min(level, cap)
         if transition == 'sleep':
             mode = 'sleep-' + sleep_behavior
         elif transition == 'shutdown':
@@ -111,7 +121,7 @@ class DisplayPower:
             clock = local.strftime('%I:%M %p' if preferences['time_format'] == '12' else '%H:%M')
             clock_date = local.strftime('%a  ·  %Y-%m-%d').upper()
         self.state = PowerFrame(mode, level, clock, generation, clock_date)
-        return (previous.mode, previous.generation) != (mode, generation)
+        return (previous.mode, previous.level, previous.generation) != (mode, level, generation)
 
     def acknowledge(self, key, frame):
         with self.lock:

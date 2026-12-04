@@ -278,9 +278,19 @@ def test_display_power_settings_apply_to_running_service(stage):
         settings = browser.get('settings')
         assert settings['preferences']['dim_after_minutes'] == 0
         assert settings['preferences']['sleep_behavior'] == 'keep'
+        assert settings['preferences']['night_start'] == '23:00'
+        assert settings['preferences']['night_end'] == '07:00'
+        assert settings['preferences']['night_brightness_cap'] == 10
+        for invalid in ({'night_start': '24:00'}, {'night_end': '7:00'},
+                        {'night_end': '07:00:00'}, {'night_start': None},
+                        {'night_brightness_cap': True}, {'night_brightness_cap': 101}):
+            assert browser.call('/api/v1/settings', 'POST', {
+                'revision': settings['revision'], 'action': 'save', 'changes': invalid,
+            })[0] == 400
         status, saved = browser.call('/api/v1/settings', 'POST', {
             'revision': settings['revision'], 'action': 'save',
-            'changes': {'dim_after_minutes': 1, 'sleep_behavior': 'off', 'night_schedule': True},
+            'changes': {'dim_after_minutes': 1, 'sleep_behavior': 'off', 'night_schedule': True,
+                        'night_start': '22:15', 'night_end': '05:40', 'night_brightness_cap': 17},
         })
         assert status == 200 and saved['preferences']['night_schedule']
 
@@ -288,12 +298,22 @@ def test_display_power_settings_apply_to_running_service(stage):
             return browser.get('status')['display_power']['mode']
 
         eventually(lambda: mode() == 'idle')
-        wall[0] = wall[0].replace(hour=23)
+        wall[0] = wall[0].replace(hour=22, minute=15)
         eventually(lambda: mode() == 'night')
+        assert power.state.level == 17
+        assert browser.call('/api/v1/settings', 'POST', {
+            'revision': saved['revision'], 'action': 'save', 'changes': {'night_brightness_cap': 5},
+        })[0] == 200
+        eventually(lambda: power.state.level == 5)
         power.set_sleeping(True)
         eventually(lambda: mode() == 'sleep-off')
         power.set_sleeping(False)
         eventually(lambda: mode() == 'night')
+
+    with service(stage, display_power=DisplayPower(local_time=lambda: wall[0])) as (browser, code, _, _):
+        browser.unlock(code)
+        settings = browser.get('settings')['preferences']
+        assert (settings['night_start'], settings['night_end'], settings['night_brightness_cap']) == ('22:15', '05:40', 5)
 
 
 def test_timestamp_frames_restore_both_dashboards_on_wake_and_startup(stage):
