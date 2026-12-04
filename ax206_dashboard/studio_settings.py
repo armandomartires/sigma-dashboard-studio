@@ -15,6 +15,7 @@ from ax206_dashboard.studio_library import revision
 
 
 LOG_NAME = 'ax206-engine.log'
+VERBOSE_LOG_LEVELS = ('DEBUG', 'TRACE')
 SECTIONS = {
     'appearance': dict(APPEARANCE_DEFAULTS),
     'general': {'restore_dashboards': True, 'start_minimized': False, 'keep_in_tray': True,
@@ -92,14 +93,14 @@ class StudioSettings:
 
     @staticmethod
     def effective_level(values):
-        # Keep the existing service baseline when developer mode is off.
-        return values['logging_level'] if values['developer_mode'] else 'INFO'
+        level = values['logging_level']
+        return 'INFO' if level in VERBOSE_LOG_LEVELS and not values['developer_mode'] else level
 
     def snapshot(self):
         values = self.values
         return {'revision': revision(values), 'preferences': values, 'desktop_available': self.desktop is not None,
                 'active_library_profile': self.active_profile, 'library_folder': str(self.active_library),
-                'log_folder': str(self.logs)}
+                'log_folder': str(self.logs), 'effective_logging_level': self.effective_level(values)}
 
     def update(self, request):
         with self.lock:
@@ -107,11 +108,11 @@ class StudioSettings:
             if request.get('revision') != revision(previous):
                 raise StudioError(409, 'settings_conflict', 'Settings changed in another tab. Reload and try again.')
             try:
-                changes = self._changes(request)
-                if 'logging_level' in changes and not changes.get('developer_mode', previous['developer_mode']):
-                    if request['action'] == 'save':
-                        raise ValueError('Turn on developer mode to change the log level.')
-                updated = {**previous, **self.validated(changes)}
+                changes = self.validated(self._changes(request))
+                updated = {**previous, **changes}
+                if (request['action'] == 'save' and changes.get('logging_level') in VERBOSE_LOG_LEVELS
+                        and not updated['developer_mode']):
+                    raise ValueError('Turn on Developer mode to select DEBUG or TRACE.')
             except ValueError as exc:
                 raise StudioError(400, 'invalid_settings', str(exc)) from exc
             if updated != previous:

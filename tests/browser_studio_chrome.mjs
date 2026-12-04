@@ -235,13 +235,46 @@ async function checkStudioSettings({ send, evaluate }) {
   }
   await evaluate('document.querySelector(\'#settings-navigation a[href="#settings/logging"]\').click(); true');
   await waitFor("live log", () => evaluate('document.querySelector(".settings-tail").textContent.includes("Service initialized")'));
+  assert.deepEqual(await evaluate(`(async () => {
+    const tail = document.querySelector(".settings-tail");
+    const buttons = [...tail.closest("fieldset").querySelectorAll("button")];
+    const clipboard = navigator.clipboard;
+    let copied;
+    clipboard.writeText = async value => { copied = value; };
+    try {
+      buttons[0].click();
+      return { actions: buttons.map(button => button.textContent), copiedTail: copied === tail.textContent };
+    } finally {
+      delete clipboard.writeText;
+    }
+  })()`), { actions: ["Copy log"], copiedTail: true });
+  const logLevel = 'document.querySelector("#setting-logging_level")';
+  const enabledLevels = `[...${logLevel}.options].filter(option => !option.disabled).map(option => option.value)`;
+  assert.equal(await evaluate(`${logLevel}.disabled`), false);
+  assert.deepEqual(await evaluate(enabledLevels), ["ERROR", "WARNING", "INFO"]);
+  async function selectLevel(level) {
+    await evaluate(`${logLevel}.value = ${JSON.stringify(level)}; ${logLevel}.dispatchEvent(new Event("change")); true`);
+    await waitFor(`${level} log level`, () => evaluate(`${logLevel}.value === ${JSON.stringify(level)} &&
+      settingsSnapshot.effective_logging_level === ${JSON.stringify(level)} && !settingsBusy`));
+  }
+  await selectLevel("WARNING");
   await evaluate('document.querySelector(\'#settings-navigation a[href="#settings/developer"]\').click(); true');
   await waitFor("developer settings", () => evaluate('!document.querySelector("#setting-developer_mode").closest("section").hidden'));
   await evaluate('document.querySelector("#setting-developer_mode").click(); true');
   await waitFor("developer tools", () => evaluate('!document.querySelector("#setting-widget_bounds").closest("fieldset").hidden'));
   await checkNoOverflow(evaluate, "enabled Developer settings", 320);
+  await evaluate('document.querySelector(\'#settings-navigation a[href="#settings/logging"]\').click(); true');
+  await waitFor("verbose log options", () => evaluate(`!${logLevel}.closest("section").hidden && !settingsBusy`));
+  assert.deepEqual(await evaluate(enabledLevels), ["ERROR", "WARNING", "INFO", "DEBUG", "TRACE"]);
+  await selectLevel("TRACE");
+  await evaluate('document.querySelector(\'#settings-navigation a[href="#settings/developer"]\').click(); true');
+  await waitFor("developer settings", () => evaluate('!document.querySelector("#setting-developer_mode").closest("section").hidden'));
   await evaluate('document.querySelector("#settings-developer-heading").closest("section").querySelector(".settings-reset").click(); true');
   await waitFor("developer defaults", () => evaluate('!document.querySelector("#setting-developer_mode").checked'));
+  await evaluate('document.querySelector(\'#settings-navigation a[href="#settings/logging"]\').click(); true');
+  await waitFor("INFO fallback", () => evaluate(`!${logLevel}.closest("section").hidden && ${logLevel}.value === "INFO" && !settingsBusy`));
+  assert.deepEqual(await evaluate(enabledLevels), ["ERROR", "WARNING", "INFO"]);
+  await selectLevel("ERROR");
   await resize(send, 1440);
   await evaluate('document.querySelector(\'#settings-navigation a[href="#settings/general"]\').click(); true');
   await waitFor("General settings", () => evaluate('!document.querySelector("#setting-library_profile").closest("section").hidden'));

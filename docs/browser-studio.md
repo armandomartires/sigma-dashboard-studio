@@ -68,12 +68,14 @@ service and live in its private `state/browser-settings.json`.
   with a choice of system proxy or direct connection. Paired agent connections
   have their own configuration. Browser Studio keeps no dedicated cache or
   removable credential store.
-- **Logging** shows a bounded live tail of the service engine log. Copy the
-  tail or its folder path from Studio. File size and retention apply on the
+- **Logging** shows a bounded live tail of the service engine log. Use **Copy log**
+  to copy the tail. File size and retention apply on the
   next service start. The USB switch records local dashboard transfer sizes
-  at Info level.
-- **Developer** unlocks the log level and browser preview diagnostics for
-  redraws and widget bounds. Those diagnostics are screen overlays. Export
+  at Info level. INFO, WARNING, and ERROR are always available. If you turn
+  Developer mode off while using DEBUG or TRACE, logging returns to INFO
+  until you re-enable Developer mode or choose another level.
+- **Developer** unlocks DEBUG and TRACE logging and browser preview diagnostics
+  for redraws and widget bounds. Those diagnostics are screen overlays. Export
   diagnostics for build and preference details.
 - **About** shows installation facts and licence summaries. **Report a
   problem** downloads the same diagnostic data as Developer for sharing.

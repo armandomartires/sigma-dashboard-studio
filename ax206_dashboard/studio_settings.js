@@ -46,7 +46,7 @@ function settingsGroup(section, title, ...rows) {
 }
 
 function settingRow(key, label, options = {}) {
-  const { choices, range, hint, initial, fixed, developerOnly, tiles, capability, onChange } = options;
+  const { choices, range, hint, initial, fixed, tiles, capability, onChange } = options;
   const row = text("div", "", "setting-row");
   const inputs = [];
   function commit(value) {
@@ -116,7 +116,7 @@ function settingRow(key, label, options = {}) {
     row.append(detail);
     for (const input of inputs) input.setAttribute("aria-describedby", detail.id);
   }
-  settingsControls.set(key, { inputs, row, initial, fixed, developerOnly, range, capability });
+  settingsControls.set(key, { inputs, row, initial, fixed, range, capability });
   return row;
 }
 
@@ -236,7 +236,7 @@ privacyActions.append(settingsButton("Clear cache"), settingsButton("Remove all 
 
 settingsGroup("logging", "Engine logging",
   settingRow("logging_level", "Log level", { choices: ["ERROR", "WARNING", "INFO", "DEBUG", "TRACE"].map((level) => [level, level]),
-    developerOnly: true, hint: "Developer mode unlocks log levels. Debug and Trace can produce large logs." }),
+    hint: "DEBUG and TRACE require Developer mode and can produce large logs." }),
   unavailable("log_folder", "Log folder", pairingManaged, { initial: "" }),
   settingRow("max_file_mb", "Max file size", { range: [1, 50, "MB"], hint: "Applies on the next service start." }),
   settingRow("keep_days", "Keep logs for", { range: [1, 90, "days"], hint: "Applies on the next service start." }),
@@ -246,14 +246,11 @@ const settingsTail = text("pre", "Loading log…", "settings-tail");
 settingsTail.tabIndex = 0;
 settingsTail.setAttribute("aria-label", "Engine log");
 const logActions = text("div", "", "settings-actions");
-logActions.append(settingsButton("Copy log", () => copySettingsText(settingsTail.textContent, "Log copied.")),
-  settingsButton("Copy log folder", () => {
-    if (settingsSnapshot) copySettingsText(settingsSnapshot.log_folder, "Log folder path copied.");
-  }));
+logActions.append(settingsButton("Copy log", copySettingsLog));
 logGroup.append(logActions, settingsTail);
 
 settingsGroup("developer", "Developer mode",
-  settingRow("developer_mode", "Developer mode", { hint: "Unlocks logging levels and preview diagnostics." }));
+  settingRow("developer_mode", "Developer mode", { hint: "Unlocks DEBUG and TRACE logging and preview diagnostics." }));
 const devOff = text("p", "Turn on developer mode to show developer tools.", "settings-disabled-message");
 settingsPanels.get("developer").body.append(devOff);
 const developerGroups = [
@@ -302,13 +299,19 @@ function applyStudioSettings(snapshot) {
 
 function syncSettingsControls({ updateValues = true } = {}) {
   const prefs = settingsSnapshot?.preferences || {};
-  for (const [key, { inputs, row, initial, fixed, developerOnly, range, capability }] of settingsControls) {
+  for (const [key, { inputs, row, initial, fixed, range, capability }] of settingsControls) {
     if (key === "start_with_os") continue;
-    const value = prefs[key] ?? settingsSnapshot?.[key] ?? initial;
+    const value = key === "logging_level" ? settingsSnapshot?.effective_logging_level
+      : prefs[key] ?? settingsSnapshot?.[key] ?? initial;
     for (const input of inputs) {
       input.disabled = (fixed && !input.readOnly) || settingsBusy || !settingsSnapshot ||
-        (developerOnly && !prefs.developer_mode) || (capability === "desktop" && !settingsSnapshot?.desktop_available) ||
+        (capability === "desktop" && !settingsSnapshot?.desktop_available) ||
         (capability && capability !== "desktop" && !status?.display_power?.[capability]);
+      if (key === "logging_level") {
+        for (const option of input.options) {
+          option.disabled = !prefs.developer_mode && (option.value === "DEBUG" || option.value === "TRACE");
+        }
+      }
       if (!updateValues) continue;
       if (input.type === "radio") input.checked = value === input.value;
       else if (input.type === "checkbox") input.checked = Boolean(value);
@@ -457,10 +460,10 @@ function downloadSettings(filename, value) {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-async function copySettingsText(value, success) {
+async function copySettingsLog() {
   try {
-    await navigator.clipboard.writeText(value);
-    notice(settingsMessage, success);
+    await navigator.clipboard.writeText(settingsTail.textContent);
+    notice(settingsMessage, "Log copied.");
   } catch {
     notice(settingsMessage, "Clipboard unavailable. Select the text to copy it.", true);
   }

@@ -6,6 +6,7 @@ from datetime import datetime
 from http.client import HTTPConnection
 from io import BytesIO
 import json
+import logging
 from pathlib import Path
 import re
 import shutil
@@ -189,6 +190,51 @@ def test_browser_settings_validate_persist_and_scope_changes(stage):
         browser.unlock(code)
         assert browser.get('settings')['preferences'] == exported['preferences']
         assert read_json(root / 'state/service-verification.json')['restore_assignments'] is False
+
+
+def test_browser_log_levels_only_gate_verbose_logging(stage):
+    logger = logging.getLogger('ax206_dashboard')
+    with service(stage) as (browser, code, _, _):
+        browser.unlock(code)
+        snapshot = browser.get('settings')
+
+        def save(expected=200, **changes):
+            nonlocal snapshot
+            status, result = browser.call('/api/v1/settings', 'POST', {
+                'revision': snapshot['revision'], 'action': 'save', 'changes': changes,
+            })
+            assert status == expected, result
+            if status == 200:
+                snapshot = result
+            else:
+                assert browser.get('settings') == snapshot
+
+        def effective(level):
+            assert snapshot['effective_logging_level'] == level
+            assert logger.getEffectiveLevel() == getattr(logging, level)
+
+        for value, level in [('warn', 'WARNING'), ('ERROR', 'ERROR'), ('INFO', 'INFO')]:
+            save(logging_level=value)
+            effective(level)
+        for level in ('debug', ' trace '):
+            save(400, logging_level=level)
+        save(developer_mode=True, logging_level='DEBUG')
+        effective('DEBUG')
+        save(logging_level='TRACE')
+        effective('TRACE')
+        save(developer_mode=False)
+        effective('INFO')
+        assert snapshot['preferences']['logging_level'] == 'TRACE'
+        save(developer_mode=True)
+        effective('TRACE')
+        save(developer_mode=False)
+        save(logging_level='ERROR')
+        effective('ERROR')
+
+    with service(stage) as (browser, code, _, _):
+        browser.unlock(code)
+        assert browser.get('settings')['effective_logging_level'] == 'ERROR'
+        assert logger.getEffectiveLevel() == logging.ERROR
 
 
 def test_unchanged_frame_setting_preserves_last_physical_write(stage, monkeypatch):
