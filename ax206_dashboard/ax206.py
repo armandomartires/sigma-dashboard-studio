@@ -144,7 +144,7 @@ class UsbPanelTransport:
                 status = _read_csw(self._dev)
             except PanelTransferError as exc:
                 last = exc
-                log.warning("blit attempt %s failed: %s", attempt + 1, exc)
+                log.warning("blit attempt %s failed for %s: %s", attempt + 1, self._key or "first 1908:0102", exc)
                 _recover(self._dev, reset=attempt > 0)
                 continue
             if status != 0:

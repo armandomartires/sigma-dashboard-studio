@@ -296,7 +296,7 @@ def test_display_power_settings_apply_to_running_service(stage):
         eventually(lambda: mode() == 'night')
 
 
-def test_shutdown_timestamp_reaches_both_local_panels(stage):
+def test_timestamp_frames_restore_both_dashboards_on_wake_and_startup(stage):
     wall = datetime(2026, 12, 4, 17, 26)
     power = DisplayPower(local_time=lambda: wall, native_sleep=True, native_shutdown=True)
     with service(stage, RecordedDisplay, display_power=power) as (browser, code, _, devices):
@@ -323,9 +323,16 @@ def test_shutdown_timestamp_reaches_both_local_panels(stage):
             'revision': settings['revision'], 'action': 'save', 'changes': {'shutdown_timestamp': 1},
         })[0] == 400
         assert browser.call('/api/v1/settings', 'POST', {
-            'revision': settings['revision'], 'action': 'save', 'changes': {'shutdown_timestamp': True},
+            'revision': settings['revision'], 'action': 'save',
+            'changes': {'sleep_behavior': 'clock', 'shutdown_timestamp': True},
         })[0] == 200
         eventually(lambda: power.shutdown_timestamp)
+        power.set_sleeping(True, wait=1.1)
+        assert power.delivered.is_set()
+        assert all(devices[key].pixels != before[key] for key in KEYS)
+        power.set_sleeping(False)
+        eventually(lambda: all(devices[key].pixels == before[key] for key in KEYS))
+
         power.set_shutting_down(wait=1.1)
         assert power.delivered.is_set()
         assert power.state.mode == 'shutdown-clock'
@@ -335,6 +342,13 @@ def test_shutdown_timestamp_reaches_both_local_panels(stage):
         counts = {key: write_count(devices, key) for key in KEYS}
         time.sleep(1.25)
         assert {key: write_count(devices, key) for key in KEYS} == counts
+
+    restarted_power = DisplayPower(local_time=lambda: wall, native_sleep=True, native_shutdown=True)
+    with service(stage, RecordedDisplay, display_power=restarted_power) as (browser, code, _, devices):
+        browser.unlock(code)
+        eventually(lambda: all(write_count(devices, key) for key in KEYS))
+        assert browser.get('status')['display_power']['mode'] == 'normal'
+        assert {key: devices[key].pixels for key in KEYS} == before
 
 
 def test_general_library_switch_keeps_canonical_assignments(stage):

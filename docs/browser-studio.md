@@ -67,9 +67,11 @@ service and live in its private `state/browser-settings.json`.
   Before Windows suspends, the service can send **Sleeping since** with the
   local date and time, send a black frame, or leave the last frame in place.
   **Show ‘Shut down since’** sends the shutdown date and time on a Windows
-  shutdown notification. Both timestamps stay frozen, and the panel can retain
-  the image while USB power is available. Live dashboards resume on wake or
-  when the service starts with dashboard restore enabled.
+  shutdown notification. Both timestamps cap brightness at 25% and honor lower
+  panel brightness and the night cap. The panel can retain the frozen image
+  while USB power is available. Live dashboards resume at their configured
+  brightness, subject to normal dimming rules, on wake or when the service
+  starts with dashboard restore enabled.
 - **Data & privacy** controls outbound Weather fetches and location searches,
   with a choice of system proxy or direct connection. Paired agent connections
   have their own configuration. Browser Studio keeps no dedicated cache or

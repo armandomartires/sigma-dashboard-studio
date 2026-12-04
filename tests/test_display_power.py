@@ -5,7 +5,7 @@ from uuid import uuid4
 import pytest
 
 from ax206_dashboard import display_power
-from ax206_dashboard.display_power import BLACK_FRAME, DisplayPower
+from ax206_dashboard.display_power import BLACK_FRAME, DisplayPower, PowerFrame
 from ax206_dashboard.studio_settings import DEFAULTS
 
 
@@ -75,6 +75,16 @@ def test_sleep_clock_and_hold_modes_use_the_local_output_size():
     assert power.state.frame(panel, lambda _: None) == frame
     power.update({**settings, 'sleep_behavior': 'keep'}, {'panel'})
     assert power.state.frame(panel, lambda _: None) is None
+
+
+@pytest.mark.parametrize('mode', ['sleep-clock', 'shutdown-clock'])
+def test_timestamp_brightness_honors_the_lowest_cap(monkeypatch, mode):
+    monkeypatch.setattr(display_power, 'dashboard_frame', lambda _, *, backlight, orientation: backlight)
+    for backlight, night_cap, expected in [(80, None, 25), (15, None, 15), (80, 10, 10), (5, 10, 5)]:
+        panel = {'backlight': backlight, 'orientation': 0}
+        timestamp = PowerFrame(mode, night_cap)
+        assert timestamp.frame(panel, lambda _: pytest.fail('A timestamp should replace the dashboard.')) == expected
+        assert panel['backlight'] == backlight
 
 
 @pytest.mark.skipif(os.name != 'nt', reason='Uses Windows console input and named pipes')

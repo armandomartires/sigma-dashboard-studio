@@ -9,6 +9,7 @@ from ax206_dashboard.present import PHYSICAL_HEIGHT, PHYSICAL_WIDTH, dashboard_f
 
 IDLE_LEVEL = 25
 NIGHT_LEVEL = 10
+TIMESTAMP_LEVEL = 25
 BLACK_FRAME = bytes(PHYSICAL_WIDTH * PHYSICAL_HEIGHT * 2)
 TRANSITION_FRAME_MODES = ('sleep-clock', 'sleep-off', 'shutdown-clock')
 
@@ -34,7 +35,8 @@ class PowerFrame:
             widget = {'id': 'power-clock', 'kind': 'CLOCK', 'label': label, 'value': self.clock, 'unit': '',
                       'clock_date': self.clock_date,
                       'accent': '#e8ecef', 'x': 24, 'y': (height - 110) // 2, 'w': width - 48, 'h': 110}
-            return dashboard_frame([widget], backlight=brightness, orientation=panel['orientation'])
+            return dashboard_frame([widget], backlight=min(brightness, TIMESTAMP_LEVEL),
+                                   orientation=panel['orientation'])
         return render({**panel, 'backlight': brightness}) if brightness != panel['backlight'] else render(panel)
 
 
