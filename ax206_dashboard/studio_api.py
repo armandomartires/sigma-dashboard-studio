@@ -95,7 +95,7 @@ class StudioAPI:
         visible = set()
         cutoff = time.monotonic() - FPS_WINDOW
         for name, saved_panel in self.panels.items():
-            panel = self.assignments.present_panel(saved_panel)
+            panel = self.assignments.output_panel(self.assignments.present_panel(saved_panel))
             key = panel['key']
             if key in candidates and key not in overlays:
                 continue
@@ -284,6 +284,7 @@ class StudioAPI:
         return output.getvalue()
 
     def presented_frame(self, panel, render):
+        panel = self.assignments.output_panel(panel)
         pixels = self.assignments.power_frame(panel).frame(panel, render)
         if pixels is None:
             last_frame = getattr(self.agent, 'last_display_frame', None)
@@ -302,6 +303,7 @@ class StudioAPI:
             if target_size is not None:
                 return layout_png(widgets, canvas_size, target_size)[0]
             size = (480, 320)
+            panel = self.assignments.output_panel(panel)
             pixels = dashboard_frame(widgets, backlight=panel['backlight'], orientation=panel['orientation'], canvas_size=canvas_size)
         output = BytesIO()
         frame_image(pixels, *size).save(output, format='PNG')

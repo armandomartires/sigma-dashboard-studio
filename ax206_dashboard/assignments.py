@@ -12,6 +12,7 @@ from ax206_dashboard.packets import solid_rgb565
 from ax206_dashboard.present import PHYSICAL_HEIGHT, PHYSICAL_WIDTH, dashboard_frame
 from ax206_dashboard.screen_overlay import saved_overlays, valid_canvas_size, valid_overlay_settings
 from ax206_dashboard.session import SessionStore, clean_widgets
+from ax206_dashboard.settings import PER_DISPLAY_BACKLIGHT
 
 
 def _empty(agent_id):
@@ -53,12 +54,17 @@ class Assignments:
         self.generation = 0
         self._last_mosaic = None
         self.display_power = None
+        self.default_backlight = PER_DISPLAY_BACKLIGHT
+
+    def local_display_power(self, reference):
+        if reference.agent_id == self.agent_id and reference.driver == 'ax206':
+            return self.display_power
 
     def power_frame(self, panel):
         if self.display_power is not None:
-            ref = self.agent.display_ref(panel['key'])
-            if ref.agent_id == self.agent_id and ref.driver == 'ax206':
-                return self.display_power.state
+            power = self.local_display_power(self.agent.display_ref(panel['key']))
+            if power is not None:
+                return power.state
         return PowerFrame()
 
     def _save(self, state, path):
@@ -95,6 +101,15 @@ class Assignments:
 
     def present_panel(self, panel):
         return _present_panel(panel, self.state.get('display_settings', {}))
+
+    def output_panel(self, panel):
+        if self.default_backlight != PER_DISPLAY_BACKLIGHT:
+            key = panel['key']
+            ref = self.agent.display_ref(key)
+            overrides = self.state.get('display_settings', {}).get(key, {})
+            if ref.agent_id == self.agent_id and ref.driver == 'ax206' and 'backlight' not in overrides:
+                return {**panel, 'backlight': self.default_backlight}
+        return panel
 
     def overlay_enabled(self, key):
         return self.state.get('screen_overlays', {}).get(key, {}).get('enabled', True)
@@ -281,7 +296,8 @@ class Assignments:
             raise ValueError('Invalid display settings.')
         current = self.present_panel(panel)
         updated = {**current, **changes}
-        if updated == current:
+        effective = self.output_panel(current)
+        if all(effective[field] == value for field, value in changes.items()):
             return self.view()
 
         key, name = panel['key'], panel['name']
@@ -289,6 +305,9 @@ class Assignments:
         settings = state.get('display_settings', {}).copy()
         overrides = {field: updated[field] for field in ('backlight', 'orientation')
                      if updated[field] != panel[field]}
+        if ('backlight' in settings.get(key, {}) and 'backlight' not in changes
+                or 'backlight' in changes and self.default_backlight != PER_DISPLAY_BACKLIGHT):
+            overrides['backlight'] = updated['backlight']
         if overrides:
             settings[key] = overrides
         else:
@@ -404,17 +423,25 @@ class Assignments:
         getattr(agent, 'reconcile_assignments', lambda state: None)(self.state)
 
         def send_frame(panel, render, revision, cancelled):
-            policy = self.power_frame(panel)
-            pixels = policy.frame(panel, render)
-            if pixels is None or cancelled():
+            key = panel['key']
+            reference = agent.display_ref(key)
+            power = self.local_display_power(reference)
+            policy = power.state if power is not None else PowerFrame()
+
+            def expired():
+                return cancelled() or (power is not None and not power.should_send(key, policy))
+
+            if expired():
                 return
-            reference = agent.display_ref(panel['key'])
+            pixels = policy.frame(self.output_panel(panel), render)
+            if pixels is None or expired():
+                return
             if hasattr(agent, 'show_assignment'):
-                agent.show_assignment(reference, pixels, revision, cancelled=cancelled)
+                agent.show_assignment(reference, pixels, revision, cancelled=expired)
             else:
-                agent.show(reference, pixels, cancelled=cancelled)
-            if self.display_power is not None and reference.agent_id == self.agent_id and not cancelled():
-                self.display_power.acknowledge(panel['key'], policy)
+                agent.show(reference, pixels, cancelled=expired)
+            if power is not None and not expired():
+                power.acknowledge(key, policy)
 
         def send(name, widgets, cancelled):
             target = self.state['targets'].get(name)
@@ -478,10 +505,10 @@ class Assignments:
                 if error and panel is not None and name not in mosaic['pending'] and panel['key'] in keys:
                     self.retry_mosaic(name, panel)
 
-    def tick(self, fields):
+    def tick(self, fields, *, frame_rate_cap=1):
         if self.live is None:
             return [], None
-        frames = self.live.tick(fields)
+        frames = self.live.tick(fields, frame_rate_cap=frame_rate_cap)
         update = self.live.mosaic_update
         if update is self._last_mosaic or update is None or self.state['mosaic'] is None:
             return frames, None

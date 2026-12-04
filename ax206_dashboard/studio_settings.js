@@ -45,6 +45,12 @@ function settingsGroup(section, title, ...rows) {
   return group;
 }
 
+function paintSettingsRange(input, readout, key, value, unit) {
+  const label = key === "default_backlight" && Number(value) === -1 ? "Per display" : value + " " + unit;
+  readout.textContent = label;
+  input.setAttribute("aria-valuetext", label);
+}
+
 function settingRow(key, label, options = {}) {
   const { choices, range, hint, initial, fixed, tiles, capability, onChange } = options;
   const row = text("div", "", "setting-row");
@@ -86,7 +92,7 @@ function settingRow(key, label, options = {}) {
       [input.min, input.max] = range;
       readout = text("span", "", "settings-range-value");
       caption.append(readout);
-      input.addEventListener("input", () => { readout.textContent = input.value + " " + range[2]; });
+      input.addEventListener("input", () => paintSettingsRange(input, readout, key, input.value, range[2]));
     } else {
       input.type = typeof initial === "string" ? "text" : "checkbox";
       if (input.type === "text") {
@@ -202,14 +208,18 @@ startupNote.setAttribute("role", "status");
 settingsControls.get("start_with_os").row.append(startupNote);
 
 settingsGroup("displays", "Output",
-  unavailable("default_backlight", "Default backlight", "Adjust individual panel brightness in Displays.", { initial: "Per display" }),
-  unavailable("frame_rate_cap", "Frame rate cap", "The engine schedules dashboard updates once per second.", { initial: "1 FPS" }),
+  settingRow("default_backlight", "Default backlight", { range: [-1, 100, "%"],
+    hint: "Applies to local AX206 panels. Brightness overrides in Displays take priority. At the far left, Per display uses the saved panel brightness." }),
+  settingRow("frame_rate_cap", "Frame rate cap", { range: [1, 30, "FPS"],
+    hint: "Maximum scheduled dashboard output rate. Rendering and transfers can run slower. Sensor readings keep their own refresh rate." }),
   settingRow("dim_after_minutes", "Dim when idle after", { range: [0, 60, "min"],
     hint: "0 disables dimming. Caps local AX206 brightness at 25% after Windows console inactivity. Keep the Studio tray running if Windows does not supply the idle reading directly." }),
   settingRow("sleep_behavior", "When the computer sleeps", {
-    choices: [["clock", "Show clock only"], ["off", "Turn off"], ["keep", "Keep current dashboard"]],
+    choices: [["clock", "Show ‘Sleeping since’"], ["off", "Turn off"], ["keep", "Keep current dashboard"]],
     capability: "sleep_available",
-    hint: "Applies before Windows suspends if USB is still available. Turn off sends a black frame." }));
+    hint: "Sends the local date and time before Windows sleeps. The image stays visible if the panel retains USB power. Turn off sends a black frame. Dashboards resume when Windows wakes." }),
+  settingRow("shutdown_timestamp", "Show ‘Shut down since’", { capability: "shutdown_available",
+    hint: "On Windows shutdown, sends the local date and time if USB is still available. The image can stay visible on powered USB ports." }));
 settingsGroup("displays", "USB behaviour",
   settingRow("reconnect_displays", "Reconnect displays automatically", { hint: "Retry assigned displays when the engine finds them again." }),
   settingRow("night_schedule", "Night schedule · 23:00 to 07:00", {
@@ -316,7 +326,7 @@ function syncSettingsControls({ updateValues = true } = {}) {
       if (input.type === "radio") input.checked = value === input.value;
       else if (input.type === "checkbox") input.checked = Boolean(value);
       else input.value = value ?? "";
-      if (range && value !== undefined) row.readout.textContent = value + " " + range[2];
+      if (range && value !== undefined) paintSettingsRange(input, row.readout, key, value, range[2]);
     }
   }
   paintStartup();
@@ -553,11 +563,14 @@ document.addEventListener("studio-status", ({ detail }) => {
   const power = detail.display_power;
   if (!power) return;
   const modes = { normal: "Normal brightness", idle: "Idle dimming active", night: "Night schedule active",
-    "sleep-clock": "Sleep clock", "sleep-off": "Sleep blanking", "sleep-keep": "Holding the last frame" };
+    "sleep-clock": "Showing when Windows went to sleep", "sleep-off": "Sleep blanking", "sleep-keep": "Holding the last frame",
+    "shutdown-clock": "Showing when Windows shut down", "shutdown-keep": "Holding the last frame" };
   const message = modes[power.mode] + (power.idle_available ? "" : " · Windows console idle reading unavailable");
   if (displayPowerNote.textContent !== message) displayPowerNote.textContent = message;
-  const sleep = settingsControls.get("sleep_behavior").inputs[0];
-  sleep.disabled = settingsBusy || !settingsSnapshot || !power.sleep_available;
+  for (const key of ["sleep_behavior", "shutdown_timestamp"]) {
+    const { inputs: [input], capability } = settingsControls.get(key);
+    input.disabled = settingsBusy || !settingsSnapshot || !power[capability];
+  }
 });
 document.addEventListener("studio-view", ({ detail }) => {
   if (detail !== "settings-title") return;

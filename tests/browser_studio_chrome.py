@@ -13,6 +13,7 @@ import pytest
 
 from ax206_dashboard import service_runtime
 from ax206_dashboard.agent_transport import AgentClient
+from ax206_dashboard.display_power import DisplayPower
 from ax206_dashboard.state_json import read_json, write_json
 from ax206_dashboard.studio_desktop import StudioDesktop
 from test_pairing import certificate  # noqa: F401 (fixture)
@@ -47,7 +48,7 @@ def test_studio_chrome_baseline(stage, tmp_path, monkeypatch):
     (stage[0] / 'discovery').mkdir(exist_ok=True)
     monkeypatch.setattr(service_runtime, 'StudioDesktop',
                         lambda path, prefs: StudioDesktop(path, prefs, startup_mode=lambda: 'automatic'))
-    with service(stage) as (browser, code, _attached, _devices):
+    with service(stage, display_power=DisplayPower(native_sleep=True, native_shutdown=True)) as (browser, code, _attached, _devices):
         browser.unlock(code)
         state = browser.get('status')
         refs = {row['display_ref']['device_key']: row['display_ref'] for row in state['panels']}

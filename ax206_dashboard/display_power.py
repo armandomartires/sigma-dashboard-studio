@@ -10,6 +10,7 @@ from ax206_dashboard.present import PHYSICAL_HEIGHT, PHYSICAL_WIDTH, dashboard_f
 IDLE_LEVEL = 25
 NIGHT_LEVEL = 10
 BLACK_FRAME = bytes(PHYSICAL_WIDTH * PHYSICAL_HEIGHT * 2)
+TRANSITION_FRAME_MODES = ('sleep-clock', 'sleep-off', 'shutdown-clock')
 
 
 @dataclass(frozen=True)
@@ -18,47 +19,62 @@ class PowerFrame:
     level: int | None = None
     clock: str = ''
     generation: int = 0
+    clock_date: str = ''
 
     def frame(self, panel, render):
-        if self.mode == 'sleep-keep':
+        if self.mode in ('sleep-keep', 'shutdown-keep'):
             return None
         if self.mode == 'sleep-off':
             return BLACK_FRAME
         brightness = panel['backlight'] if self.level is None else min(panel['backlight'], self.level)
-        if self.mode == 'sleep-clock':
+        if self.mode in ('sleep-clock', 'shutdown-clock'):
             portrait = panel['orientation'] in (90, 270)
             width, height = (320, 480) if portrait else (480, 320)
-            widget = {'id': 'sleep-clock', 'kind': 'CLOCK', 'label': 'LOCAL TIME', 'value': self.clock, 'unit': '',
+            label = 'SLEEPING SINCE' if self.mode == 'sleep-clock' else 'SHUT DOWN SINCE'
+            widget = {'id': 'power-clock', 'kind': 'CLOCK', 'label': label, 'value': self.clock, 'unit': '',
+                      'clock_date': self.clock_date,
                       'accent': '#e8ecef', 'x': 24, 'y': (height - 110) // 2, 'w': width - 48, 'h': 110}
             return dashboard_frame([widget], backlight=brightness, orientation=panel['orientation'])
         return render({**panel, 'backlight': brightness}) if brightness != panel['backlight'] else render(panel)
 
 
 class DisplayPower:
-    def __init__(self, *, local_time=datetime.now, idle_seconds=None, native_sleep=False):
+    def __init__(self, *, local_time=datetime.now, idle_seconds=None, native_sleep=False, native_shutdown=False):
         self.local_time = local_time
         self.idle_seconds = idle_seconds
         self.native_sleep = native_sleep
+        self.native_shutdown = native_shutdown
         self.idle_available = False
         self.idle = None
         self.next_idle = 0
         self.state = PowerFrame()
         self.lock = Lock()
         self.generation = 0
-        self.sleeping = False
+        self.transition = None
+        self.transition_time = None
         self.sleep_behavior = 'keep'
+        self.shutdown_timestamp = False
         self.active = set()
         self.pending = set()
         self.delivered = Event()
 
     def set_sleeping(self, sleeping, *, wait=0):
         """Used by the Windows SCM handler with a bounded suspend allowance."""
+        self._set_transition('sleep' if sleeping else None, wait)
+
+    def set_shutting_down(self, *, wait=0):
+        self._set_transition('shutdown', wait)
+
+    def _set_transition(self, transition, wait):
         with self.lock:
-            if self.sleeping == sleeping:
+            if self.transition in (transition, 'shutdown'):
                 return
-            self.sleeping = sleeping
+            self.transition = transition
+            self.transition_time = self.local_time() if transition else None
             self.generation += 1
-            self.pending = self.active.copy() if sleeping and self.sleep_behavior != 'keep' else set()
+            sends_frame = (transition == 'sleep' and self.sleep_behavior != 'keep'
+                           or transition == 'shutdown' and self.shutdown_timestamp)
+            self.pending = self.active.copy() if sends_frame else set()
             self.delivered.clear()
             awaiting_frames = bool(self.pending)
         if awaiting_frames and wait:
@@ -68,32 +84,45 @@ class DisplayPower:
         with self.lock:
             self.active = set(active)
             self.sleep_behavior = preferences['sleep_behavior']
-            sleeping, generation = self.sleeping, self.generation
+            self.shutdown_timestamp = preferences.get('shutdown_timestamp', False)
+            transition, timestamp, generation = self.transition, self.transition_time, self.generation
+            sleep_behavior, shutdown_timestamp = self.sleep_behavior, self.shutdown_timestamp
         now = monotonic()
-        if now >= self.next_idle and self.idle_seconds is not None and not sleeping:
+        if now >= self.next_idle and self.idle_seconds is not None and not transition:
             self.next_idle = now + 1
             self.idle = self.idle_seconds()
             self.idle_available = self.idle is not None
-        local = self.local_time()
+        local = timestamp or self.local_time()
         threshold = preferences['dim_after_minutes'] * 60
         mode, level = 'normal', None
         if preferences['night_schedule'] and (local.hour >= 23 or local.hour < 7):
             mode, level = 'night', NIGHT_LEVEL
-        elif threshold and self.idle is not None and self.idle >= threshold and not sleeping:
+        elif threshold and self.idle is not None and self.idle >= threshold and not transition:
             mode, level = 'idle', IDLE_LEVEL
-        if sleeping:
-            mode = 'sleep-' + self.sleep_behavior
-        clock = local.strftime('%I:%M %p' if preferences['time_format'] == '12' else '%H:%M') if mode == 'sleep-clock' else ''
+        if transition == 'sleep':
+            mode = 'sleep-' + sleep_behavior
+        elif transition == 'shutdown':
+            mode = 'shutdown-clock' if shutdown_timestamp else 'shutdown-keep'
         previous = self.state
-        self.state = PowerFrame(mode, level, clock, generation)
+        clock = clock_date = ''
+        if mode in ('sleep-clock', 'shutdown-clock'):
+            clock = local.strftime('%I:%M %p' if preferences['time_format'] == '12' else '%H:%M')
+            clock_date = local.strftime('%a  ·  %Y-%m-%d').upper()
+        self.state = PowerFrame(mode, level, clock, generation, clock_date)
         return (previous.mode, previous.generation) != (mode, generation)
 
     def acknowledge(self, key, frame):
         with self.lock:
-            if frame.generation == self.generation and frame.mode in ('sleep-clock', 'sleep-off'):
+            if frame.generation == self.generation and frame.mode in TRANSITION_FRAME_MODES:
                 self.pending.discard(key)
                 if not self.pending:
                     self.delivered.set()
 
+    def should_send(self, key, frame):
+        with self.lock:
+            return (frame.generation == self.generation
+                    and (frame.mode not in TRANSITION_FRAME_MODES or key in self.pending))
+
     def status(self):
-        return {'mode': self.state.mode, 'idle_available': self.idle_available, 'sleep_available': self.native_sleep}
+        return {'mode': self.state.mode, 'idle_available': self.idle_available, 'sleep_available': self.native_sleep,
+                'shutdown_available': self.native_shutdown}

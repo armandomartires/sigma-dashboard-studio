@@ -1,4 +1,4 @@
-"""One-second dashboard updates, with at most one outstanding write per panel."""
+"""Scheduled dashboard updates, with at most one outstanding write per panel."""
 
 from __future__ import annotations
 
@@ -73,6 +73,7 @@ class LiveDashboards:
         self._retry_workers = {}
         self._retry_results = queue.SimpleQueue()
         self._identifications = {}
+        self.frame_interval = 1.0
 
     def identify(self, name, send):
         previous = self._identifications.get(name)
@@ -195,7 +196,7 @@ class LiveDashboards:
                 mosaic.results[name] = error
                 if error is None:
                     if not mosaic.names():
-                        mosaic.due = self.clock() + 1
+                        mosaic.due = self.clock() + self.frame_interval
                     mosaic.excluded.remove(name)
                 self.mosaic_writes[name] = error
                 self._publish_mosaic(mosaic)
@@ -239,7 +240,7 @@ class LiveDashboards:
         available = mosaic.names() - self._retry_workers.keys()
         if available and available <= blocked:
             return
-        mosaic.due = now + 1
+        mosaic.due = now + self.frame_interval
         omitted = mosaic.excluded | self._retry_workers.keys() | blocked
         slots = tuple('' if name in omitted else name for name in mosaic.arrangement.slots)
         arrangement = replace(mosaic.arrangement, slots=slots)
@@ -300,8 +301,17 @@ class LiveDashboards:
         if self._mosaic is not None:
             self._mosaic.due = 0
 
-    def tick(self, fields, *, blocked=()) -> list[tuple]:
+    def tick(self, fields, *, blocked=(), frame_rate_cap=1) -> list[tuple]:
         """Called on the UI thread. Workers never access Tk or the plugin library."""
+        interval = 1 / frame_rate_cap
+        if interval != self.frame_interval:
+            delta = interval - self.frame_interval
+            for target in self.targets.values():
+                if target.due:
+                    target.due += delta
+            if self._mosaic is not None and self._mosaic.due:
+                self._mosaic.due += delta
+            self.frame_interval = interval
         updates = []
         self.mosaic_writes = {}
         while not self.results.empty():
@@ -325,7 +335,7 @@ class LiveDashboards:
             if name in blocked or name in self.workers or target.busy or now < target.due:
                 continue
             target.busy = True
-            target.due = now + 1
+            target.due = now + self.frame_interval
             widgets = deepcopy(target.widgets)
             worker = threading.Thread(target=self._send, args=(name, target, widgets, tuple(fields)), daemon=True)
             self.workers[name] = worker

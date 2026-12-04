@@ -70,6 +70,32 @@ def test_live_samples_each_second_and_snapshots_layout():
     assert len(samples) == 2
 
 
+def test_frame_rate_cap_updates_existing_targets_without_queueing():
+    now = [0]
+    sent = []
+    live = LiveDashboards(lambda name, _: sent.append(name), clock=lambda: now[0])
+    live.start('Left', [])
+    try:
+        live.tick([])
+        _complete(live)
+        now[0] = .24
+        live.tick([], frame_rate_cap=4)
+        assert sent == ['Left']
+        now[0] = .25
+        live.tick([], frame_rate_cap=4)
+        _complete(live)
+        assert sent == ['Left', 'Left']
+        now[0] = .5
+        live.tick([], frame_rate_cap=1)
+        assert sent == ['Left', 'Left']
+        now[0] = 1.25
+        live.tick([], frame_rate_cap=1)
+        _complete(live)
+        assert sent == ['Left', 'Left', 'Left']
+    finally:
+        live.close()
+
+
 def test_slow_panel_does_not_queue_frames_or_block_other_panel():
     started, release = Event(), Event()
     sent = []

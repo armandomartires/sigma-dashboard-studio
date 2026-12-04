@@ -296,6 +296,47 @@ def test_display_power_settings_apply_to_running_service(stage):
         eventually(lambda: mode() == 'night')
 
 
+def test_shutdown_timestamp_reaches_both_local_panels(stage):
+    wall = datetime(2026, 12, 4, 17, 26)
+    power = DisplayPower(local_time=lambda: wall, native_sleep=True, native_shutdown=True)
+    with service(stage, RecordedDisplay, display_power=power) as (browser, code, _, devices):
+        browser.unlock(code)
+
+        def active_inventory():
+            state = browser.get('status')
+            return state if all(row['attached'] for row in state['panels']) else None
+
+        state = eventually(active_inventory)
+        assert state['display_power']['shutdown_available']
+        for panel in state['panels']:
+            current = browser.get('status')
+            assert browser.call('/api/v1/push-draft', 'POST', {
+                'epoch': current['epoch'], 'revision': current['revision'], 'display_ref': panel['display_ref'],
+                'document': {'format': 'ax206-canvas', 'version': 1, 'name': 'Shutdown test',
+                             'size': [480, 320], 'widgets': []},
+            }, {'Idempotency-Key': str(uuid4())})[0] == 200
+        eventually(lambda: all(write_count(devices, key) for key in KEYS))
+        before = {key: devices[key].pixels for key in KEYS}
+        settings = browser.get('settings')
+        assert settings['preferences']['shutdown_timestamp'] is False
+        assert browser.call('/api/v1/settings', 'POST', {
+            'revision': settings['revision'], 'action': 'save', 'changes': {'shutdown_timestamp': 1},
+        })[0] == 400
+        assert browser.call('/api/v1/settings', 'POST', {
+            'revision': settings['revision'], 'action': 'save', 'changes': {'shutdown_timestamp': True},
+        })[0] == 200
+        eventually(lambda: power.shutdown_timestamp)
+        power.set_shutting_down(wait=1.1)
+        assert power.delivered.is_set()
+        assert power.state.mode == 'shutdown-clock'
+        assert power.state.clock == '17:26'
+        assert power.state.clock_date.endswith('2026-12-04')
+        assert all(devices[key].pixels != before[key] for key in KEYS)
+        counts = {key: write_count(devices, key) for key in KEYS}
+        time.sleep(1.25)
+        assert {key: write_count(devices, key) for key in KEYS} == counts
+
+
 def test_general_library_switch_keeps_canonical_assignments(stage):
     root, _, _ = stage
     assignments = root / 'library/layouts/assignments.json'
@@ -702,13 +743,37 @@ def test_configure_display_reuses_live_assignments_and_survives_restart(stage, m
         assert all(row['assignment'] == expected_mode for row in current['panels'])
         assert {field: current['panels'][0][field] for field in changes} == changes
 
+        settings = browser.get('settings')
+        assert settings['preferences']['default_backlight'] == -1
+        assert settings['preferences']['frame_rate_cap'] == 1
+        for invalid in ({'default_backlight': -2}, {'default_backlight': False}, {'frame_rate_cap': 31}):
+            assert browser.call('/api/v1/settings', 'POST', {
+                'revision': settings['revision'], 'action': 'save', 'changes': invalid,
+            })[0] == 400
+        assert browser.call('/api/v1/settings', 'POST', {
+            'revision': settings['revision'], 'action': 'save',
+            'changes': {'default_backlight': 0, 'frame_rate_cap': 4},
+        })[0] == 200
+        black = bytes(480 * 320 * 2)
+        eventually(lambda: devices[KEYS[1]].pixels == black)
+        assert devices[KEYS[0]].pixels == changed_pixels
+        current = browser.get('status')
+        assert [row['backlight'] for row in current['panels']] == [35, 0]
+
     with service(stage, RecordedDisplay) as (browser, code, _attached, devices):
         browser.unlock(code)
         eventually(lambda: all(write_count(devices, key) for key in KEYS))
         assert devices[KEYS[0]].pixels == changed_pixels
-        assert devices[KEYS[1]].pixels == initial[KEYS[1]]
+        assert devices[KEYS[1]].pixels == black
         current = browser.get('status')
         assert all(row['assignment'] == expected_mode for row in current['panels'])
+        settings = browser.get('settings')
+        assert settings['preferences']['frame_rate_cap'] == 4
+        assert browser.call('/api/v1/settings', 'POST', {
+            'revision': settings['revision'], 'action': 'reset', 'section': 'displays',
+        })[0] == 200
+        eventually(lambda: devices[KEYS[1]].pixels == initial[KEYS[1]])
+        assert devices[KEYS[0]].pixels == changed_pixels
         assert {field: current['panels'][0][field] for field in changes} == changes
         assert output('configure-display', display_ref=refs[KEYS[0]], changes={'backlight': 100, 'orientation': 0})[0] == 200
         eventually(lambda: devices[KEYS[0]].pixels == initial[KEYS[0]])

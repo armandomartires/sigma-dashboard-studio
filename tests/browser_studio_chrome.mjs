@@ -233,6 +233,26 @@ async function checkStudioSettings({ send, evaluate }) {
       await checkNoOverflow(evaluate, section + " settings", width);
     }
   }
+  await evaluate('document.querySelector(\'#settings-navigation a[href="#settings/displays"]\').click(); true');
+  await waitFor("display settings", () => evaluate('!document.querySelector("#setting-default_backlight").closest("section").hidden'));
+  assert.equal(await evaluate('document.querySelector("#setting-default_backlight").getAttribute("aria-valuetext")'), "Per display");
+  for (const [key, value] of [["default_backlight", 65], ["frame_rate_cap", 4]]) {
+    await evaluate(`(() => {
+      const slider = document.getElementById("setting-${key}");
+      if (slider.disabled) throw new Error("Output slider is disabled");
+      slider.value = ${value};
+      slider.dispatchEvent(new Event("change"));
+      return true;
+    })()`);
+    await waitFor(key + " saved", () => evaluate(`studioPreferences.${key} === ${value} && !settingsBusy`));
+  }
+  assert.equal(await evaluate('document.querySelector("#setting-sleep_behavior option[value=clock]").textContent'), "Show ‘Sleeping since’");
+  await waitFor("shutdown control", () => evaluate('!document.querySelector("#setting-shutdown_timestamp").disabled'));
+  await evaluate('document.querySelector("#setting-shutdown_timestamp").click(); true');
+  await waitFor("shutdown timestamp saved", () => evaluate('studioPreferences.shutdown_timestamp === true && !settingsBusy'));
+  await evaluate('document.querySelector("#settings-displays-heading").closest("section").querySelector(".settings-reset").click(); true');
+  await waitFor("display defaults", () => evaluate(`studioPreferences.default_backlight === -1 && studioPreferences.frame_rate_cap === 1 &&
+    studioPreferences.shutdown_timestamp === false && !settingsBusy`));
   await evaluate('document.querySelector(\'#settings-navigation a[href="#settings/logging"]\').click(); true');
   await waitFor("live log", () => evaluate('document.querySelector(".settings-tail").textContent.includes("Service initialized")'));
   assert.deepEqual(await evaluate(`(async () => {

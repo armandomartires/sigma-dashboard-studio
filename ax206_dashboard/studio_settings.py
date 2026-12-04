@@ -7,7 +7,7 @@ from ax206_dashboard.about import about_facts, licence_lines
 from ax206_dashboard.protocol_error import StudioError
 from ax206_dashboard.service_data import _reject_links
 from ax206_dashboard.settings import (
-    APPEARANCE_DEFAULTS, DISPLAY_DEFAULTS, LOGGING_DEFAULTS, PRIVACY_DEFAULTS,
+    APPEARANCE_DEFAULTS, DISPLAY_DEFAULTS, LOGGING_DEFAULTS, PER_DISPLAY_BACKLIGHT, PRIVACY_DEFAULTS,
     _parsed,
 )
 from ax206_dashboard.state_json import read_json, write_json
@@ -21,8 +21,9 @@ SECTIONS = {
     'general': {'restore_dashboards': True, 'start_minimized': False, 'keep_in_tray': True,
                 'library_profile': 'default'},
     'displays': {'reconnect_displays': DISPLAY_DEFAULTS['reconnect_displays'],
+                 'default_backlight': PER_DISPLAY_BACKLIGHT, 'frame_rate_cap': 1,
                  'changed_frames_only': False, 'dim_after_minutes': 0, 'night_schedule': False,
-                 'sleep_behavior': 'keep'},
+                 'sleep_behavior': 'keep', 'shutdown_timestamp': False},
     'privacy': {key: PRIVACY_DEFAULTS[key] for key in ('allow_remote_sources', 'proxy_mode')},
     'logging': {**{key: LOGGING_DEFAULTS[key] for key in ('max_file_mb', 'keep_days', 'log_usb_traffic')},
                 'logging_level': 'INFO'},
@@ -86,9 +87,18 @@ class StudioSettings:
             raise ValueError('Choose a supported theme.')
         if 'proxy_mode' in values and values['proxy_mode'] not in ('system', 'none'):
             raise ValueError('Choose the system proxy or a direct connection.')
-        parsed = _parsed(values)
+        backlight = values.get('default_backlight')
+        if type(backlight) is int and backlight == PER_DISPLAY_BACKLIGHT:
+            parsed = _parsed({key: value for key, value in values.items() if key != 'default_backlight'})
+            parsed['default_backlight'] = PER_DISPLAY_BACKLIGHT
+        else:
+            parsed = _parsed(values)
         if 'library_profile' in values:
             parsed['library_profile'] = self.profile_name(values['library_profile'])
+        if 'shutdown_timestamp' in values:
+            if not isinstance(values['shutdown_timestamp'], bool):
+                raise ValueError('Shutdown timestamp must be true or false.')
+            parsed['shutdown_timestamp'] = values['shutdown_timestamp']
         return {key: parsed[key] for key in values}
 
     @staticmethod

@@ -59,11 +59,17 @@ service and live in its private `state/browser-settings.json`.
   to the service. The night schedule caps output at 10% from 23:00 through
   06:59 in the service host’s local time. Each cap respects a panel’s lower
   saved setting and applies to individual dashboards and Mosaic slices.
-  Windows suspend can show a clock, send a black frame or hold the last frame.
-  Windows gives the service a short window to send these frames before
-  suspension. The driver uses RGB565 scaling for dim levels and an all-black
-  RGB565 frame for Turn off. Windows controls USB power. Resume restores live
-  frames.
+  Default backlight applies to local AX206 panels without an explicit Studio
+  brightness override. Choose Per display to use the saved panel brightness.
+  The frame rate cap limits scheduled dashboard and Mosaic output to 1–30 FPS.
+  Sensor sampling keeps its own cadence, and slow renders or transfers lower
+  the actual frame rate.
+  Before Windows suspends, the service can send **Sleeping since** with the
+  local date and time, send a black frame, or leave the last frame in place.
+  **Show ‘Shut down since’** sends the shutdown date and time on a Windows
+  shutdown notification. Both timestamps stay frozen, and the panel can retain
+  the image while USB power is available. Live dashboards resume on wake or
+  when the service starts with dashboard restore enabled.
 - **Data & privacy** controls outbound Weather fetches and location searches,
   with a choice of system proxy or direct connection. Paired agent connections
   have their own configuration. Browser Studio keeps no dedicated cache or

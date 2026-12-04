@@ -8,7 +8,7 @@ import os
 from pathlib import Path
 import signal
 from struct import unpack
-from threading import Event, Lock, Timer
+from threading import Event, Lock, Thread, Timer
 
 from ax206_dashboard.service_names import SERVICE_NAME
 
@@ -124,7 +124,7 @@ def _dispatch(config):
 
         stopped = Event()
         windows_idle = WindowsIdle()
-        power = DisplayPower(idle_seconds=windows_idle, native_sleep=True)
+        power = DisplayPower(idle_seconds=windows_idle, native_sleep=True, native_shutdown=True)
         status_lock = Lock()
         phase = START_PENDING
         watchdog = None
@@ -147,6 +147,12 @@ def _dispatch(config):
                     finally:
                         os._exit(0)
 
+        def finish_shutdown():
+            try:
+                power.set_shutting_down(wait=1.1)
+            finally:
+                stopped.set()
+
         @handler_type
         def control(code, kind, _data, _context):
             nonlocal watchdog
@@ -154,7 +160,10 @@ def _dispatch(config):
                 with status_lock:
                     if phase == RUNNING:
                         report(STOP_PENDING, wait=SHUTDOWN_LIMIT * 1000 + 1000)
-                        stopped.set()
+                        if code == 5:
+                            Thread(target=finish_shutdown, daemon=True).start()
+                        else:
+                            stopped.set()
                         watchdog = Timer(SHUTDOWN_LIMIT, overdue)
                         watchdog.daemon = True
                         watchdog.start()

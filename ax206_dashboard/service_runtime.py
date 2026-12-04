@@ -163,6 +163,7 @@ def run_service(config, stopped, ready, *, identity, agent_factory=LocalAgent.fo
         assignments = Assignments(sampler, agent.agent_id)
         if settings is not None:
             assignments.display_power = display_power or DisplayPower()
+            assignments.default_backlight = preferences['default_backlight']
         restore = preferences.get('restore_dashboards', paths.restore)
         assignments.attach(paths.library, restore=restore, panels=panels)
         for name, panel in panels.copy().items():
@@ -269,9 +270,15 @@ def run_service(config, stopped, ready, *, identity, agent_factory=LocalAgent.fo
                     panels.update({panel['name']: panel for panel in authority.outputs.panels().values()
                                    if panel['key'] not in removed})
                 attached = None
+                frame_rate_cap = 1
                 if assignments.display_power is not None:
                     power = assignments.display_power
                     previous = power.state
+                    current = settings.values
+                    frame_rate_cap = current['frame_rate_cap']
+                    if assignments.default_backlight != current['default_backlight']:
+                        assignments.default_backlight = current['default_backlight']
+                        assignments.live.refresh_now()
                     local_targets = {target['panel']['key'] for target in assignments.state['targets'].values()}
                     saved_mosaic = assignments.state['mosaic']
                     if saved_mosaic is not None:
@@ -279,10 +286,10 @@ def run_service(config, stopped, ready, *, identity, agent_factory=LocalAgent.fo
                                              if name not in saved_mosaic['excluded']
                                              and name in saved_mosaic['arrangement']['slots'])
                     active = {key for key in local_targets & connected_keys
-                              if agent.display_ref(key).agent_id == agent.agent_id}
-                    if power.update(settings.values, active):
+                              if assignments.local_display_power(agent.display_ref(key)) is not None}
+                    if power.update(current, active):
                         assignments.live.refresh_now()
-                        if previous.generation != power.state.generation and not power.state.mode.startswith('sleep-'):
+                        if previous.generation != power.state.generation and power.state.mode in ('normal', 'idle', 'night'):
                             next_scan = 0
                             resume_until = time.monotonic() + 12
                 if time.monotonic() >= next_scan:
@@ -308,7 +315,7 @@ def run_service(config, stopped, ready, *, identity, agent_factory=LocalAgent.fo
                 if api is not None:
                     api.drain()
                     api.plugins.discover()
-                frames, mosaic = assignments.tick(api.fields if api is not None else fields)
+                frames, mosaic = assignments.tick(api.fields if api is not None else fields, frame_rate_cap=frame_rate_cap)
                 if api is not None:
                     api.publish(frames=frames, mosaic=mosaic)
                 for name, error, *_ in frames:
@@ -316,7 +323,7 @@ def run_service(config, stopped, ready, *, identity, agent_factory=LocalAgent.fo
                 if mosaic is not None:
                     for name, error in mosaic['results'].items():
                         _report_change(previous_status, name, error)
-                stopped.wait(.05)
+                stopped.wait(min(.05, 0.5 / frame_rate_cap))
         finally:
             if stopped.is_set():
                 assignments.disconnect()

@@ -37,27 +37,42 @@ def test_idle_night_and_resume_preserve_each_saved_brightness(monkeypatch):
 
     power.set_sleeping(True)
     assert levels() == [BLACK_FRAME, BLACK_FRAME]
+    assert power.should_send('left', power.state)
+    assert power.should_send('right', power.state)
+    assert not power.should_send('unattached', power.state)
     power.acknowledge('left', power.state)
+    assert not power.should_send('left', power.state)
+    assert power.should_send('right', power.state)
     assert not power.delivered.is_set()
     power.acknowledge('right', power.state)
     assert power.delivered.is_set()
+    sleep_frame = power.state
     power.set_sleeping(False)
     tick[0], idle[0] = 2, 0
     assert levels() == [80, 15]
+    assert not power.should_send('right', sleep_frame)
+    assert power.should_send('right', power.state)
     assert [left['backlight'], right['backlight']] == [80, 15]
 
 
 def test_sleep_clock_and_hold_modes_use_the_local_output_size():
-    power = DisplayPower(local_time=lambda: datetime(2026, 12, 1, 23, 45))
+    local = [datetime(2026, 12, 1, 23, 45)]
+    power = DisplayPower(local_time=lambda: local[0])
     panel = {'backlight': 100, 'orientation': 90}
     settings = {**DEFAULTS, 'sleep_behavior': 'clock', 'time_format': '12', 'night_schedule': True}
     power.update(settings, {'panel'})
     power.set_sleeping(True)
     power.update(settings, {'panel'})
     assert power.state.clock == '11:45 PM'
+    assert power.state.clock_date.endswith('2026-12-01')
     assert power.state.level == 10
     frame = power.state.frame(panel, lambda _: None)
     assert len(frame) == len(BLACK_FRAME) and frame != BLACK_FRAME
+    local[0] = local[0].replace(day=2, hour=0)
+    power.update(settings, {'panel'})
+    assert power.state.clock == '11:45 PM'
+    assert power.state.clock_date.endswith('2026-12-01')
+    assert power.state.frame(panel, lambda _: None) == frame
     power.update({**settings, 'sleep_behavior': 'keep'}, {'panel'})
     assert power.state.frame(panel, lambda _: None) is None
 

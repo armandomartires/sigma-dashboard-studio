@@ -175,7 +175,8 @@ def _clock(canvas, x, y, w, h, widget, backlight, tag) -> None:
     ink = _dim(widget.get("accent") or "#e8ecef", backlight)
     canvas.create_text(x + 4, y + 2, text=widget["label"], fill=muted, anchor="nw", font=("Share Tech Mono", max(6, int(h * 0.16))), tags=tag)
     canvas.create_text(x + 4, y + h * 0.42, text=widget["value"], fill=ink, anchor="nw", font=("Orbitron", max(8, int(h * 0.34))), tags=tag)
-    canvas.create_text(x + 4, y + h * 0.78, text=datetime.now().strftime("%a  ·  %Y-%m-%d").upper(), fill=muted, anchor="nw", font=("Share Tech Mono", max(6, int(h * 0.14))), tags=tag)
+    date = widget.get('clock_date') or datetime.now().strftime("%a  ·  %Y-%m-%d").upper()
+    canvas.create_text(x + 4, y + h * 0.78, text=date, fill=muted, anchor="nw", font=("Share Tech Mono", max(6, int(h * 0.14))), tags=tag)
 
 
 def _spark(canvas, x, y, w, h, widget, backlight, tag) -> None:
