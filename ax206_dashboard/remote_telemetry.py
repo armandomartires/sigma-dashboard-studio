@@ -8,10 +8,12 @@ import time
 
 from ax206_dashboard.compatibility import SourceRef
 from ax206_dashboard.protocol_error import StudioError
+from ax206_dashboard.sensors import diagnostic_points
 
 
 STALE_SECONDS = 4
 MAX_SOURCES = 128
+DIAGNOSTIC_TEXT = {'hardware': 128, 'path': 256, 'provider': 128}
 
 
 def _text(value, maximum, *, empty=False):
@@ -50,6 +52,7 @@ class RemoteTelemetry:
             if (not _text(plugin, 64) or not _text(source, 256) or
                     not _text(row.get('label'), 128) or not _text(row.get('unit'), 32, empty=True) or
                     not _text(row.get('value'), 128, empty=True) or type(available) is not bool or
+                    any(key in row and not _text(row[key], limit) for key, limit in DIAGNOSTIC_TEXT.items()) or
                     number is not None and (type(number) not in (int, float) or abs(number) > 1e18 or
                                             not math.isfinite(number))):
                 raise StudioError(400, 'invalid_source', 'Invalid source capability or value.')
@@ -62,20 +65,37 @@ class RemoteTelemetry:
             previous = self.agents.get(agent_id)
             if previous and previous['boot_id'] == boot and sequence <= previous['sequence']:
                 return {'accepted': False, 'sequence': previous['sequence']}
+            received = self.clock()
             continuous = (previous is not None and previous['boot_id'] == boot and
-                          sequence == previous['sequence'] + 1 and self.clock() - previous['received'] < STALE_SECONDS)
+                          sequence == previous['sequence'] + 1 and received - previous['received'] < STALE_SECONDS)
             for key, row in parsed.items():
                 old = previous['sources'].get(key) if continuous else None
                 compatible = old and old['unit'] == row['unit'] and old['available']
                 history = old['history'] if compatible else []
-                row['history'] = (history + [row['number']])[-60:] if row['number'] is not None else []
+                row['history'] = (history + [(received, row['number'])])[-60:] if row['number'] is not None else []
             self.agents[agent_id] = {'boot_id': boot, 'sequence': sequence, 'observed_at': observed,
-                                     'received': self.clock(), 'sources': parsed}
+                                     'reported_at': datetime.fromtimestamp(self.wall(), timezone.utc).isoformat(),
+                                     'received': received, 'sources': parsed}
             return {'accepted': True, 'sequence': sequence}
+
+    def last_reports(self):
+        with self.lock:
+            return {agent_id: state['reported_at'] for agent_id, state in self.agents.items()}
 
     def forget(self, agent_id):
         with self.lock:
             self.agents.pop(agent_id, None)
+
+    def diagnostics(self, reference, connected):
+        with self.lock:
+            state = self.agents.get(reference.agent_id)
+            source = state['sources'].get(reference) if state else None
+            if source is None:
+                return None
+            now = self.clock()
+            fresh = connected and now - state['received'] < STALE_SECONDS
+            return {**{key: source.get(key) for key in DIAGNOSTIC_TEXT},
+                    'points': diagnostic_points(source['history'], now) if fresh else []}
 
     def sources(self, active):
         rows = []
@@ -88,7 +108,7 @@ class RemoteTelemetry:
                                  'state': 'stale' if not fresh else 'fresh' if valid else 'unavailable',
                                  'value': source['value'] if valid else None,
                                  'number': source['number'] if valid else None,
-                                 'history': list(source['history']) if valid else [],
+                                 'history': [number for _, number in source['history']] if valid else [],
                                  'observed_at': state['observed_at'], 'sequence': state['sequence']})
         return rows
 

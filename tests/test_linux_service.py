@@ -1,5 +1,6 @@
 """Linux service roles, headless rendering, telemetry and output exclusion."""
 
+import json
 import os
 import subprocess
 import sys
@@ -131,12 +132,16 @@ def test_linux_publisher_includes_dynamic_inventory_and_caps_sources(monkeypatch
     monkeypatch.setattr(sys, 'platform', 'linux')
     fields = [SimpleNamespace(id=f'linux-{index}', source=f'/LINUX/{index}', label=f'Fan {index}', unit='RPM')
               for index in range(140)]
-    readings = {field.id: SimpleNamespace(value='0', number=0) for field in fields}
+    readings = {field.id: SimpleNamespace(value='0', number=0, hardware='H' * 128,
+                                          path='/' + 'p' * 255, provider='P' * 128) for field in fields}
     sampler = SimpleNamespace(configure=lambda _: None,
                               read=lambda **_: SimpleNamespace(fields=fields, readings=readings))
     packet = AgentSampler('test', sampler=sampler).sample()
     assert len(packet['sources']) == 128
     assert all(row['available'] and row['number'] == 0 for row in packet['sources'])
+    assert packet['sources'][0]['path'] == '/' + 'p' * 255
+    assert 'path' not in packet['sources'][-1]
+    assert len(json.dumps(packet).encode()) <= 65536
 
 
 def test_agent_stop_interrupts_heartbeat_wait(tmp_path, monkeypatch):

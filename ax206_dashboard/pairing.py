@@ -233,6 +233,13 @@ class PairingAuthority:
                       self.sessions.get(key, ('', 0))[1] > self.clock()}
             return self.telemetry.sources(active)
 
+    def source_diagnostics(self, reference):
+        with self.lock:
+            record = self.agents.get(reference.agent_id)
+            connected = (record is not None and not record['revoked'] and
+                         self.sessions.get(reference.agent_id, ('', 0))[1] > self.clock())
+            return self.telemetry.diagnostics(reference, connected)
+
     def output_request(self, action, body, token):
         with self.lock:
             self.heartbeat(body, token)
@@ -277,6 +284,8 @@ class PairingAuthority:
 
     def inventory(self):
         with self.lock:
+            reports = self.telemetry.last_reports()
             return [{'agent_id': key, 'hostname': record['hostname'], 'revoked': record['revoked'],
+                     'last_telemetry_at': reports.get(key),
                      'connected': not record['revoked'] and self.sessions.get(key, ('', 0))[1] > self.clock()}
                     for key, record in self.agents.items()]

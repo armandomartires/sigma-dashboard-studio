@@ -49,6 +49,26 @@ def test_two_identical_source_names_keep_ownership_and_clear_gaps():
     assert store.sources({first})[0]['history'] == []
 
 
+def test_remote_diagnostics_use_recent_samples_and_optional_metadata():
+    now = [0]
+    store = RemoteTelemetry(clock=lambda: now[0])
+    agent = str(uuid4())
+    sample = packet(agent)
+    ref = SourceRef(agent, 'system-monitor', 'CPU LOAD')
+    expected = {'hardware': 'Test CPU', 'path': '/test/load', 'provider': 'OS counters'}
+    metadata = {**sample['sources'][0], **expected}
+    for sequence in range(32):
+        now[0] = sequence * 2
+        store.ingest(agent, {**sample, 'sequence': sequence, 'sources': [metadata]})
+    result = store.diagnostics(ref, True)
+    assert {key: result[key] for key in expected} == expected
+    assert len(result['points']) == 31
+    assert result['points'][0] == (60, 12)
+    assert result['points'][-1] == (0, 12)
+    assert store.diagnostics(ref, False)['points'] == []
+    assert store.diagnostics(SourceRef(str(uuid4()), 'system-monitor', 'CPU LOAD'), True) is None
+
+
 @pytest.mark.parametrize('change', [
     {'sequence': True}, {'sequence': -1}, {'boot_id': 'bad'}, {'observed_at': '1999-01-01T00:00:00Z'},
     {'sources': [{'plugin_id': 'system-monitor'}]},
@@ -109,6 +129,37 @@ def test_telemetry_requires_current_session_and_negotiated_permission(tmp_path):
     assert authority.remote_sources() == []
     with pytest.raises(StudioError):
         authority.ingest(sample, allowed['session'])
+
+
+def test_agent_inventory_separates_connection_from_last_telemetry(tmp_path):
+    from secrets import token_urlsafe
+
+    elapsed = [0]
+    wall = [1_800_000_000.0]
+    authority = PairingAuthority(tmp_path, str(uuid4()), clock=lambda: elapsed[0])
+    authority.telemetry.wall = lambda: wall[0]
+    body = {'agent_id': str(uuid4()), 'hostname': 'peer', 'versions': [1], 'features': ['telemetry'],
+            'invitation': authority.invite()['invitation'], 'credential': token_urlsafe(32)}
+    authority.enroll(body)
+    session = authority.connect(body)['session']
+    assert authority.inventory()[0]['last_telemetry_at'] is None
+    assert authority.inventory()[0]['connected']
+
+    stamp = datetime.fromtimestamp(wall[0], timezone.utc)
+    sample = {**packet(body['agent_id']), 'observed_at': datetime.fromtimestamp(wall[0] - 2, timezone.utc).isoformat()}
+    assert authority.ingest(sample, session)['accepted']
+    assert authority.inventory()[0]['last_telemetry_at'] == stamp.isoformat()
+    elapsed[0] += 5
+    wall[0] += 5
+    assert not authority.ingest(sample, session)['accepted']
+    authority.heartbeat(body, session)
+    assert authority.inventory()[0]['last_telemetry_at'] == stamp.isoformat()
+    elapsed[0] += 91
+    expired = authority.inventory()[0]
+    assert not expired['connected']
+    assert expired['last_telemetry_at'] == stamp.isoformat()
+    restarted = PairingAuthority(tmp_path, authority.engine_id)
+    assert restarted.inventory()[0]['last_telemetry_at'] is None
 
 
 @pytest.mark.parametrize('number', [float('nan'), float('inf'), True, 10**400])

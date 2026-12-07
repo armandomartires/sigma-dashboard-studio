@@ -266,18 +266,52 @@ dimensions to update while tile assignments are still being edited.
 
 Designer and Mosaic both use three sections spanning 3, 6 and 3 columns
 on desktop. On tablet, the first two sections span 3 and 5 columns, with
-the third across the row below. In **Data sources**, the filter and live
-reading sections span 4 and 8 columns on desktop and 3 and 5 on tablet.
+the third across the row below. In **Data sources**, the source list and
+reading pane span 4 and 8 columns on desktop and 3 and 5 on tablet.
 On mobile, every section spans the page.
 **Save calibration** stores the arrangement for reuse. **Push Mosaic**
 updates the running output. **Pushed slices** shows delivery status and the
 last pushed coordinates while you edit. **Retry slice** reattempts a failed
 tile and keeps the other tiles scheduled.
 
-In **Data sources**, filter readings by host and source. **Plugin settings**
-controls availability, picker visibility, sensor labels, smoothing, sampling,
-IPv6 presentation and weather location. See [weather](weather.md) for
-provider details.
+### Data sources
+
+In **Data sources**, choose a host or keep **All hosts**. Search the grouped
+source list by name, group, plugin or host, then select a row to inspect its
+value, freshness and sample time. **All sources** returns to the readings
+overview for the chosen host. Search narrows the source list.
+The host filter includes the local service and connected paired hosts that
+have supplied telemetry. Pairings and saved bindings are retained while a
+host is absent from the source list.
+
+The selected source shows a **Last 60 seconds** trend with the minimum and
+maximum of the actual numeric samples in that window. The time axis follows
+sample timing, including slower sources. A single sample appears as a point.
+Text sources, stale telemetry and readings without a numeric sample in that
+window show no trend. Hardware, sensor path and provider are shown when
+reported. Older paired agents can supply the trend before they are updated
+to report these metadata fields.
+
+For service-host sources, the reading and its editable settings share a
+pane. The controls include picker visibility, display name, smoothing and
+sampling where supported, as well as plugin controls such as IPv6 or
+weather location. Paired-host readings direct you to their host for
+configuration. Open **Plugin settings** to manage any service-host plugin,
+including disabled ones. See [weather](weather.md) for provider details.
+
+**Used By** lists every saved canvas, pushed dashboard and pushed Mosaic
+that uses the selected source. Each entry shows its matching widgets and
+the containing widget names for nested elements. Secondary bindings are
+marked, and readings from different hosts are tracked independently.
+Older pushed dashboards without a recorded canvas name appear under
+their display name.
+
+**Agent Health** lists the local service and paired hosts, including
+disconnected and output-only hosts that are absent from Source host.
+Paired hosts show their session state and the last time the service accepted
+a telemetry report. The local service shows its latest sample time.
+Report times cover the current service run and remain visible when a
+paired host disconnects. Duplicate host names include a short agent ID.
 
 ## Version 1 HTTP contract
 
@@ -292,7 +326,8 @@ this workstation's browser.
 | `POST /session` | Exchange `{ "access_code": "…" }` for a session token. |
 | `GET /inventory`, `GET /status` | Agent capabilities, qualified display references, attachment, assignments, last writes, revision and event cursor. |
 | `POST /remove-display` | Remove a qualified display and clear its output using the current epoch, revision and an idempotency key. |
-| `GET /sources` | Qualified source readings with fresh, stale or unavailable state, a sample timestamp and enabled static catalog definitions. |
+| `GET /sources` | Qualified readings and catalog definitions. Optional `agent_id`, `plugin_id` and `source_id` add diagnostics for one source. Points contain the age in seconds and the numeric reading in its native unit. |
+| `GET /sources/used-by` | Saved and pushed dashboards with matching widget paths for the requested `agent_id`, `plugin_id` and `source_id`. |
 | `GET /designs` | Saved design names and opaque IDs tied to their saved content. |
 | `GET /library/canvases` | Saved canvases and bundled templates, with opaque IDs and content revisions. |
 | `GET /library/canvas?id=…` | One library entry and its version 1 canvas document. |

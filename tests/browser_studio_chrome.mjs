@@ -181,6 +181,145 @@ async function checkGrid(evaluate, page, { width, columns }) {
   }
 }
 
+async function checkDataSources({ send, evaluate }) {
+  await resize(send, 1440);
+  await visit(evaluate, "telemetry-title");
+  await waitFor("the grouped source list", () => evaluate('!!document.querySelector("#source-catalog button")'));
+  await waitFor("local health and telemetry time", () => evaluate(`
+    document.querySelector("#source-health-list span")?.textContent === "Connected" &&
+    !!document.querySelector("#source-health-list time")?.dateTime`));
+  assert.equal(await evaluate('document.querySelector("#source-overview").getAttribute("aria-pressed")'), "true");
+  assert.equal(await evaluate('document.querySelectorAll("#sources > div").length'), 8);
+  assert.equal(await evaluate('document.querySelector("#source-details").hidden'), false);
+
+  const search = (value) => evaluate(`(() => {
+    const search = document.querySelector("#source-search");
+    search.value = ${JSON.stringify(value)};
+    search.dispatchEvent(new Event("input"));
+    return [...document.querySelectorAll("#source-catalog h4")].map(node => node.textContent);
+  })()`);
+  assert.deepEqual(await search("no matching metric"), []);
+  assert.match(await evaluate('document.querySelector("#source-catalog").textContent'), /No sources match/);
+  assert.deepEqual(await search("processor cpu temp"), ["PROCESSOR"]);
+  await evaluate(`(() => {
+    const choice = document.querySelector("#source-catalog button");
+    choice.focus();
+    choice.click();
+  })()`);
+  await waitFor("settings next to CPU temperature", () => evaluate(`
+    document.querySelector("#selected-source-title").textContent === "CPU TEMP" &&
+    document.querySelector('#selected-source-settings input[type="text"]')?.value === "CPU TEMP"`));
+  await waitFor("the one-minute CPU trend and sensor metadata", () => evaluate(`
+    document.querySelector("#source-trend-plot")?.hidden === false &&
+    document.querySelector("#source-min").textContent === new Intl.NumberFormat().format(42.5) + " °C" &&
+    document.querySelector("#source-max").textContent === document.querySelector("#source-min").textContent &&
+    document.querySelector("#source-hardware").textContent === "Fixture CPU" &&
+    document.querySelector("#source-path").textContent === "/fixture/cpu/temp" &&
+    document.querySelector("#source-provider").textContent === "Fixture provider"`));
+  await waitFor("the saved dashboard and widget in Used By", () => evaluate(`
+    document.querySelector("#source-usage-list h4")?.textContent === "Thermal dashboard" &&
+    document.querySelector("#source-usage-list").textContent.includes("Temperature gauge") &&
+    document.querySelector("#source-usage-count").textContent === "1 widget"`));
+  assert.equal(await evaluate('document.querySelector("#source-readings").hidden'), true);
+
+  const active = await evaluate(`(async () => {
+    const choice = document.activeElement;
+    await new Promise(resolve => document.addEventListener("studio-sources", resolve, {once: true}));
+    return document.activeElement === choice && choice.getAttribute("aria-pressed") === "true";
+  })()`);
+  assert.equal(active, true, "Polling must preserve focus on the selected source row");
+  const retained = await evaluate(`(async () => {
+    const field = document.querySelector('#selected-source-settings input[type="text"]');
+    field.focus();
+    field.value = "CPU temp inline";
+    await new Promise(resolve => document.addEventListener("studio-sources", resolve, {once: true}));
+    const retained = document.activeElement === field && field.value === "CPU temp inline";
+    field.dispatchEvent(new Event("change"));
+    return retained;
+  })()`);
+  assert.equal(retained, true, "Polling must preserve an unfinished source setting");
+  await waitFor("a saved inline change", () => evaluate(
+    'document.querySelector("#selected-source-title").textContent === "CPU temp inline"'));
+  await resize(send, 320);
+  await checkNoOverflow(evaluate, "selected source with inline settings", 320);
+  await evaluate('document.querySelector("#source-overview").click(); true');
+  assert.equal(await evaluate('document.querySelector("#source-readings").hidden'), false);
+  assert.equal(await evaluate('document.querySelector("#selected-source").hidden'), true);
+  await search("");
+  await evaluate(`[...document.querySelectorAll("#source-catalog button")]
+    .find(row => row.firstElementChild.textContent === "CPU LOGICAL THREADS").click(); true`);
+  await waitFor("the empty Used By state", () => evaluate(`
+    document.querySelector("#source-usage-list").children.length === 0 &&
+    document.querySelector("#source-usage-status").textContent.includes("No saved or pushed dashboard")`));
+  assert.equal(await evaluate('document.querySelector("#source-trend-plot").hidden'), true);
+  assert.equal(await evaluate('document.querySelector("#source-hardware").textContent'), "—");
+  await evaluate('document.querySelector("#source-overview").click(); true');
+
+  const peerReading = await evaluate(`(() => {
+    const inventory = status;
+    const samples = latestSources;
+    const peer = { ...inventory.agent, agent_id: "peer-host", hostname: "Peer workstation", connected: true,
+      last_telemetry_at: "2026-11-24T11:00:00+00:00" };
+    const inactive = { ...peer, agent_id: "inactive-host", connected: false };
+    const outputOnly = { ...peer, agent_id: "output-only", last_telemetry_at: null };
+    const revoked = { ...peer, agent_id: "revoked-host", connected: false, revoked: true, last_telemetry_at: null };
+    const sensor = samples.sources.find(row => row.field_id === "cpu-temp");
+    try {
+      status = { ...inventory, agents: [...inventory.agents, peer, inactive, outputOnly, revoked] };
+      latestSources = { ...samples, sources: [...samples.sources, ...[peer, inactive, revoked].map(agent => ({
+        ...sensor, source_ref: { ...sensor.source_ref, agent_id: agent.agent_id },
+        state: agent === peer ? "fresh" : "stale", value: 42, unit: "°C",
+      }))] };
+      showSources(latestSources);
+      const hosts = [...sourceHost.options].map(option => option.value);
+      const visibleHosts = [...document.querySelectorAll("#source-catalog button")].map(row => JSON.parse(row.dataset.sourceKey)[0]);
+      const readHealth = () => [...document.querySelectorAll("#source-health-list li")].slice(1).map(row => ({
+        name: row.querySelector("h4").textContent,
+        connection: row.querySelector("span").textContent,
+        report: row.querySelector("time")?.dateTime ?? row.querySelector("small").textContent,
+      }));
+      const health = readHealth();
+      showSources(latestSources, true);
+      const offlineState = readHealth()[0].connection;
+      sourceHost.value = peer.agent_id;
+      sourceHost.dispatchEvent(new Event("change"));
+      document.querySelector("#source-catalog button").click();
+      return {
+        health, offlineState,
+        hosts: hosts.filter(id => id !== inventory.agent.agent_id),
+        hiddenRows: visibleHosts.filter(id => id !== inventory.agent.agent_id && id !== peer.agent_id),
+        count: document.querySelectorAll("#source-catalog button").length,
+        host: document.querySelector("#selected-source-host").textContent,
+        value: document.querySelector("#selected-source-value").textContent,
+        settings: document.querySelector("#selected-source-settings").textContent,
+        editable: Boolean(document.querySelector("#selected-source-settings input")),
+      };
+    } finally {
+      status = inventory;
+      latestSources = samples;
+      sourceHost.value = "";
+      chooseSource("");
+    }
+  })()`);
+  assert.equal(peerReading.offlineState, "Unknown");
+  assert.deepEqual(peerReading.health, [
+    { name: "Peer workstation · peer-hos", connection: "Connected", report: "2026-11-24T11:00:00+00:00" },
+    { name: "Peer workstation · inactive", connection: "Disconnected", report: "2026-11-24T11:00:00+00:00" },
+    { name: "Peer workstation · output-o", connection: "Connected", report: "Last telemetry · No report since service start" },
+    { name: "Peer workstation · revoked-", connection: "Revoked", report: "Last telemetry · No report available" },
+  ]);
+  const { health, offlineState, ...sourceSelection } = peerReading;
+  assert.deepEqual(sourceSelection, { hosts: ["", "peer-host"], hiddenRows: [], count: 1, host: "Peer workstation", value: "42 °C",
+    settings: "Manage this source on its host.", editable: false });
+
+  await evaluate('location.hash = "plugin-settings"; true');
+  await waitFor("the tray plugin settings link", () => evaluate(`
+    document.querySelector("#plugin-settings").open &&
+    document.activeElement === document.querySelector("#plugin-settings summary") &&
+    !!document.querySelector('#plugin-editor [data-plugin="system-monitor"]')`));
+  await evaluate('document.querySelector("#plugin-settings").open = false; true');
+}
+
 async function checkDevicePreview({ send, evaluate }) {
   await resize(send, 1440);
   await visit(evaluate, "designer-title");
@@ -615,6 +754,7 @@ try {
         await checkGrid(evaluate, page, viewport);
       }
     }
+    await checkDataSources(session);
     await checkDevicePreview(session);
     await checkStudioSettings(session);
     await checkMosaicDraft(session);

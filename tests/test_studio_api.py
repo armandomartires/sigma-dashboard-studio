@@ -105,7 +105,7 @@ def stage(tmp_path):
 
 
 @contextmanager
-def service(stage, display_factory=FakeDisplay, *, display_power=None):
+def service(stage, display_factory=FakeDisplay, *, display_power=None, sampler=None):
     output, config, _port = stage
     ready, stopped = Event(), Event()
     attached = set(KEYS)
@@ -118,7 +118,7 @@ def service(stage, display_factory=FakeDisplay, *, display_power=None):
             devices[key] = panel
             return panel
 
-        return LocalAgent(local_agent_id(state), sessions=DisplaySessions(device),
+        return LocalAgent(local_agent_id(state), sampler=sampler, sessions=DisplaySessions(device),
                           scan=lambda: [PanelSighting(key, None, key, '2.10') for key in tuple(attached)])
 
     def start():
@@ -592,6 +592,58 @@ class RecordedDisplay(FakeDisplay):
     def show_frame(self, pixels):
         self.pixels = pixels
         return super().show_frame(pixels)
+
+
+def test_source_usage_matches_saved_and_pushed_nested_bindings(stage):
+    write_json(stage[0] / 'library/canvases/operator.canvas.json',
+               {'format': 'ax206-canvas', 'version': 1, 'name': 'Unbound canvas', 'size': [480, 320], 'widgets': []})
+    with service(stage) as (browser, code, _attached, _devices):
+        browser.unlock(code)
+        cpu = next(row['source_ref'] for row in browser.get('sources')['sources'] if row['field_id'] == 'cpu-load')
+        peer = {**cpu, 'agent_id': str(uuid4())}
+        geometry = {'x': 0, 'y': 0, 'w': 100, 'h': 40}
+        graph = {'id': 'trend', 'kind': 'SPARKLINE', 'label': 'Trend', **geometry,
+                 'source_ref': peer, 'secondary_source_ref': cpu}
+        legacy = {'id': 'legacy', 'kind': 'GAUGE', 'label': 'Legacy CPU', **geometry, 'source': cpu['source_id']}
+        compound = {'id': 'pair', 'kind': 'COMPOUND', 'label': 'Pair', **geometry,
+                    'compound': {'version': 1, 'size': [100, 40], 'children': [graph]}}
+        document = {'format': 'ax206-canvas', 'version': 1, 'name': 'System overview', 'size': [480, 320],
+                    'widgets': [legacy, compound]}
+        assert browser.call('/api/v1/library/canvases', 'POST', {'document': document})[0] == 201
+        panel_refs = [panel['display_ref'] for panel in browser.get('status')['panels']]
+
+        def output(command, **payload):
+            state = browser.get('status')
+            return browser.call('/api/v1/' + command, 'POST', {**payload, 'epoch': state['epoch'],
+                                'revision': state['revision']}, {'Idempotency-Key': str(uuid4())})[0]
+
+        def resource(reference):
+            return 'sources/used-by?' + urlencode({key: value for key, value in reference.items() if key != 'version'})
+
+        assert Browser(browser.origin).call('/api/v1/' + resource(cpu))[0] == 401
+        assert browser.call('/api/v1/sources/used-by')[0] == 400
+        assert output('push-draft', document={**document, 'name': 'Pushed copy'}, display_ref=panel_refs[0]) == 200
+        uses = browser.get(resource(cpu))['dashboards']
+        assert [(row['kind'], row['name']) for row in uses] == [('pushed', 'Pushed copy'), ('saved', 'System overview')]
+        assert uses[0]['outputs'] and uses[1]['outputs'] == []
+        assert uses[1]['widgets'] == [
+            {'path': ['Legacy CPU'], 'kind': 'GAUGE', 'bindings': ['primary']},
+            {'path': ['Pair', 'Trend'], 'kind': 'SPARKLINE', 'bindings': ['secondary']},
+        ]
+        assert uses[0]['widgets'] == uses[1]['widgets']
+        remote_uses = browser.get(resource(peer))['dashboards']
+        assert [row['widgets'] for row in remote_uses] == [
+            [{'path': ['Pair', 'Trend'], 'kind': 'SPARKLINE', 'bindings': ['primary']}],
+        ] * 2
+        assert browser.get(resource({**cpu, 'agent_id': str(uuid4())})) == {'dashboards': []}
+
+        assert output('push-mosaic', document=document,
+                      arrangement={'layout_id': '2x1', 'slots': panel_refs, 'compensate': True, 'bezel_gap': 24}) == 200
+        uses = browser.get(resource(cpu))['dashboards']
+        assert [(row['kind'], row['name']) for row in uses] == [('mosaic', 'System overview'), ('saved', 'System overview')]
+        assert len(uses[0]['outputs']) == 2
+        assert output('stop') == 200
+        assert [row['kind'] for row in browser.get(resource(cpu))['dashboards']] == ['saved']
 
 
 def test_draft_preview_matches_driver_frame_and_mosaic_edit_requires_push(stage):

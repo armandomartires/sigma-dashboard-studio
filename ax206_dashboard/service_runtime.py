@@ -155,6 +155,7 @@ def run_service(config, stopped, ready, *, identity, agent_factory=LocalAgent.fo
         if authority is not None:
             sampler.remote_sources = authority.remote_sources
             sampler.remote_agents = authority.inventory
+            sampler.remote_diagnostics = authority.source_diagnostics
         browser_sources = StudioSources(plugins, sampler) if settings is not None else None
         if browser_sources is not None:
             browser_sources.set_network_preferences(preferences['allow_remote_sources'], preferences['proxy_mode'])
