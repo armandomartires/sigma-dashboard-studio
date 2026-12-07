@@ -258,3 +258,22 @@ If the WSL gateway or peer address changes, review the saved binding,
 certificate, agent endpoint and narrowly scoped firewall rule before reusing
 the setup. Keep the agent's state on the native Linux filesystem so POSIX
 credential permissions remain meaningful.
+
+### Workstation sign-in startup
+
+The **AX206 AlmaLinux Telemetry** Windows scheduled task starts the
+workstation's existing telemetry-only peer under the Windows account that
+owns `AlmaLinux-10`. It launches 15 seconds after that account signs in and
+supervises the foreground WSL publisher. A non-interactive boot task was
+tried on this workstation and did not publish telemetry.
+
+The task uses a copy of the publisher on the native Linux filesystem.
+Its runtime and credentials are under
+`~/.local/state/ax206-dashboard-studio-telemetry`. The current task and
+pairing retain the source identity used by **LINUX CPU** and **LINUX RAM**
+in the saved **Windows + Linux** canvas. Startup preserves Windows
+service assignments.
+
+An on-demand run of the registered sign-in task confirmed fresh CPU and RAM
+reports and continuing output on both AX206 ports. A Windows reboot and
+sign-in cycle was outside that verification.

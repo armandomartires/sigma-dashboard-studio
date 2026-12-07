@@ -144,6 +144,8 @@ class WeatherFeed:
             state = deepcopy(self.state)
             if self.fetched is not None and self.clock() - self.fetched > 1800:
                 state.update(status='UNAVAILABLE', number=None, error='Weather reading expired. Retrying…')
+            elif self.fetched is not None:
+                state['sampled_monotonic'] = self.fetched
             return state
 
     def _run(self):
@@ -206,7 +208,9 @@ def weather_reading(state):
     location = state.get('location') or {}
     number = state.get('number') if state.get('status') == 'READING' else None
     history = tuple(state.get('history') or ()) if number is not None else ()
+    sampled = state.get('sampled_monotonic')
     return Reading(f'{number:.1f}' if number is not None else '—', number, 1,
                    state.get('status', 'CONNECTING'), ', '.join(filter(None, (location.get('name'), location.get('country')))) or 'LOCATION NOT SET',
                    '/weather/current/temperature_2m', 'OPEN-METEO', history,
-                   f'{min(history):.1f}' if history else '—', f'{max(history):.1f}' if history else '—')
+                   f'{min(history):.1f}' if history else '—', f'{max(history):.1f}' if history else '—',
+                   (sampled,) if history and sampled is not None else ())

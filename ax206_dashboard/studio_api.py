@@ -9,11 +9,12 @@ from io import BytesIO
 from queue import Empty, Full, Queue
 from threading import Lock
 import time
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 from ax206_dashboard.assignments import valid_display_settings
 from ax206_dashboard.canvas_library import CanvasLibrary, canvas_document
 from ax206_dashboard.compatibility import SourceRef
+from ax206_dashboard.compound import leaf_paths
 from ax206_dashboard.live import refresh_widgets
 from ax206_dashboard.mosaic import LANDSCAPE_ORIENTATIONS, MosaicArrangement, mosaic_tile_frame
 from ax206_dashboard.present import PHYSICAL_HEIGHT, PHYSICAL_WIDTH, dashboard_frame
@@ -21,7 +22,7 @@ from ax206_dashboard.remote_output import output_ref
 from ax206_dashboard.render import frame_image, layout_image, layout_png, render_dashboard
 from ax206_dashboard.screen_overlay import (DRIVER as OVERLAY_DRIVER, overlay_canvas_size, overlay_settings,
                                            valid_overlay_settings)
-from ax206_dashboard.sensors import source_value
+from ax206_dashboard.sensors import diagnostic_points, source_value
 from ax206_dashboard.session import clean_widgets
 from ax206_dashboard.studio_library import StudioLibrary, design_id, revision
 from ax206_dashboard.studio_mosaic import StudioMosaic
@@ -35,6 +36,39 @@ FPS_WINDOW = 5
 
 def _now():
     return datetime.now(timezone.utc).isoformat()
+
+
+def source_reference(agent_id, plugin_id, source_id):
+    try:
+        valid = str(UUID(agent_id)) == agent_id and 0 < len(plugin_id) <= 64 and 0 < len(source_id) <= 256
+    except ValueError:
+        valid = False
+    if not valid:
+        raise StudioError(400, 'invalid_source', 'Select a source with a valid host, plugin and source ID.')
+    return SourceRef(agent_id, plugin_id, source_id)
+
+
+def source_widgets(widgets, reference, local_agent):
+    results = []
+    for path in leaf_paths(widgets):
+        widget = path[-1]
+        bindings = []
+        for binding, key in (('primary', 'source'), ('secondary', 'secondary_source')):
+            qualified = widget.get(f'{key}_ref')
+            if qualified is not None:
+                matches = qualified == reference
+            else:
+                plugin = widget.get('plugin')
+                if plugin == 'basic' and widget.get(key) == 'HOST NAME':
+                    plugin = 'system-monitor'
+                matches = (reference['agent_id'] == local_agent and widget.get(key) == reference['source_id']
+                           and (plugin == reference['plugin_id'] or len(path) == 1 and not plugin))
+            if matches:
+                bindings.append(binding)
+        if bindings:
+            results.append({'path': [node['label'] or node['id'] for node in path],
+                            'kind': widget['kind'], 'bindings': bindings})
+    return results
 
 
 class StudioAPI:
@@ -185,24 +219,40 @@ class StudioAPI:
             updates = [latest] if reset else [event for event in self.events if event['id'] > after]
         return {'epoch': self.epoch, 'cursor': latest['id'], 'reset': reset, 'events': updates}
 
-    def sources(self):
+    def sources(self, diagnostics=None):
         with self.lock:
             observed, stamp = self.sample_time, self.sample_monotonic
         sweep = self.sampler.read()
         fresh = stamp is not None and time.monotonic() - stamp < 4
         rows = []
+        detail = None
         for item in self.fields:
             reading = sweep.readings.get(item.field.id)
             state = ('stale' if not fresh else
                      'unavailable' if reading is None or reading.value in ('', '—') else 'fresh')
-            rows.append({'source_ref': asdict(SourceRef(self.agent.agent_id, item.plugin_id, item.field.source)),
+            reference = SourceRef(self.agent.agent_id, item.plugin_id, item.field.source)
+            rows.append({'source_ref': asdict(reference),
                          'label': item.display, 'unit': item.field.unit, 'state': state,
                          'field_id': item.field.id, 'kind': item.field.kind, 'picker': item.picker,
-                         'accent': item.field.accent,
+                         'accent': item.field.accent, 'group': item.field.group,
                          'value': source_value(reading, item) if state != 'unavailable' and reading else None})
+            if reference == diagnostics:
+                times = reading.sample_times if reading else ()
+                points = []
+                if times and state == 'fresh':
+                    # The weather feed timestamps its latest fetch and retains older values for widget history.
+                    points = diagnostic_points(zip(times, reading.history[-len(times):]), time.monotonic())
+                detail = {'hardware': reading.hardware if reading else None,
+                          'path': reading.path if reading else item.field.path,
+                          'provider': reading.provider if reading else None, 'points': points}
         rows.extend(getattr(self.sampler, 'remote_sources', lambda: [])())
-        return {'observed_at': observed, 'sources': rows,
-                'catalog': list(self.plugins.catalog) if self.plugins is not None else []}
+        result = {'observed_at': observed, 'sources': rows,
+                  'catalog': list(self.plugins.catalog) if self.plugins is not None else []}
+        if diagnostics is not None:
+            if diagnostics.agent_id != self.agent.agent_id:
+                detail = getattr(self.sampler, 'remote_diagnostics', lambda _: None)(diagnostics)
+            result['diagnostics'] = {**detail, 'source_ref': asdict(diagnostics)} if detail is not None else None
+        return result
 
     def designs(self):
         library = CanvasLibrary(self.library)
@@ -212,6 +262,32 @@ class StudioAPI:
             except (OSError, ValueError):
                 continue
             yield design_id(entry, document), document
+
+    def source_usage(self, agent_id, plugin_id, source_id):
+        reference = asdict(source_reference(agent_id, plugin_id, source_id))
+        dashboards = []
+
+        def add(kind, name, widgets, outputs=()):
+            uses = source_widgets(widgets, reference, self.agent.agent_id)
+            if uses:
+                dashboards.append({'kind': kind, 'name': name, 'outputs': list(outputs), 'widgets': uses})
+
+        state = self.assignments.state
+        for name, target in sorted(state['targets'].items()):
+            add('pushed', target.get('canvas_name'), target['widgets'], [name])
+        if mosaic := state['mosaic']:
+            outputs = [name for name in mosaic['arrangement']['slots']
+                       if name in mosaic['panels'] and (name not in mosaic['excluded'] or name in mosaic['results'])]
+            if outputs:
+                add('mosaic', mosaic['arrangement']['name'], mosaic['widgets'], outputs)
+        library = CanvasLibrary(self.library)
+        for entry in library.entries():
+            try:
+                document = library.read(entry)
+            except (OSError, ValueError):
+                continue
+            add('saved', document['name'], document['widgets'])
+        return {'dashboards': dashboards}
 
     def design(self, design_id):
         for key, document in self.designs():
@@ -475,7 +551,8 @@ class StudioAPI:
                         del self.panels[panel['name']]
                         self.writes.pop(panel['name'], None)
                     elif panel is not None:
-                        self.assignments.start(panel, document['widgets'], canvas_size=document['size'])
+                        self.assignments.start(panel, document['widgets'], canvas_size=document['size'],
+                                               canvas_name=document['name'])
                         self.writes.pop(panel['name'], None)
                     else:
                         self.assignments.stop()

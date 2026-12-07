@@ -38,6 +38,7 @@ class Reading:
     history: tuple[float, ...]
     minimum: str
     maximum: str
+    sample_times: tuple[float, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -68,6 +69,11 @@ def source_value(reading, item):
                         getattr(item, 'include_ipv6', False))
 
 
+def diagnostic_points(history, now):
+    """Return real samples as seconds before the end of the last-minute window."""
+    return [(round(now - stamp, 3), number) for stamp, number in history if 0 <= now - stamp <= 60]
+
+
 def sparkline_maximum(source: str, numbers: dict):
     """Use actual memory capacity for usage graphs; other units auto-scale."""
     total = {'RAM USED GiB': 'RAM TOTAL GiB', 'VRAM USED GiB': 'VRAM TOTAL GiB'}.get(source)
@@ -90,7 +96,7 @@ def secondary_series_data(widget: dict, values: dict, histories=None) -> dict:
 class SystemSampler:
     def __init__(self, probe=None) -> None:
         self.probe = HostProbe() if probe is None else probe
-        self._history: dict[str, list[float]] = {}
+        self._history: dict[str, list[tuple[float, float]]] = {}
         self._calls: list[float] = []
         self.fields = {field.id: field for field in system_monitor().fields}
         self.intervals = {}
@@ -125,7 +131,7 @@ class SystemSampler:
             if cached is not None and interval and now - self._sampled.get(field.id, 0) < interval and (item.get('number') is not None or item.get('text')):
                 readings[field.id] = cached
             else:
-                readings[field.id] = self._reading(field, item)
+                readings[field.id] = self._reading(field, item, now)
                 self._sampled[field.id] = now
         self._latest_readings = readings
         agent = None
@@ -135,7 +141,7 @@ class SystemSampler:
             log.warning("agent cpu failed: %s", exc)
         return Sweep(readings, _agent_text(agent), _provider_line(readings), len(self._calls), tuple(self.fields.values()))
 
-    def _reading(self, field: Field, item: dict) -> Reading:
+    def _reading(self, field: Field, item: dict, sampled_at: float) -> Reading:
         decimals = item.get('decimals', _decimals(field.value))
         number = item.get("number")
         if number is not None:
@@ -158,11 +164,11 @@ class SystemSampler:
             value = _format(number, 0 if decimals is None else decimals)
         history = self._history.setdefault(field.id, [])
         if number is not None and status == "READING":
-            history.append(number)
+            history.append((sampled_at, number))
             del history[:-_HISTORY]
         else:
             history.clear()
-        points = tuple(history)
+        points = tuple(number for _, number in history)
         minimum = _format(min(points), 0 if decimals is None else decimals) if points else "—"
         maximum = _format(max(points), 0 if decimals is None else decimals) if points else "—"
         return Reading(
@@ -176,6 +182,7 @@ class SystemSampler:
             points,
             minimum,
             maximum,
+            tuple(stamp for stamp, _ in history),
         )
 
 

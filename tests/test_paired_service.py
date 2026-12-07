@@ -130,12 +130,26 @@ def test_mixed_sources_remote_panels_slow_driver_and_offline_stop(stage, certifi
             sample = {'agent_id': telemetry_body['agent_id'], 'boot_id': str(uuid4()), 'sequence': 0,
                       'observed_at': datetime.now(timezone.utc).isoformat(), 'sources': [{
                           'plugin_id': 'system-monitor', 'source_id': 'CPU LOAD %', 'label': 'REMOTE CPU',
-                          'unit': '%', 'available': True, 'value': '73', 'number': 73}]}
+                          'unit': '%', 'available': True, 'value': '73', 'number': 73,
+                          'hardware': 'Test CPU', 'path': '/test/load', 'provider': 'OS counters'}]}
             metrics.call('samples', sample, telemetry_session)
             assert any(row['value'] == '73' for row in browser.get('sources')['sources'])
+            ref = {'agent_id': telemetry_body['agent_id'], 'plugin_id': 'system-monitor', 'source_id': 'CPU LOAD %'}
+            diagnostics = browser.get('sources?' + urlencode(ref))['diagnostics']
+            assert diagnostics['source_ref'] == {**ref, 'version': 1}
+            assert diagnostics['hardware'] == 'Test CPU'
+            assert diagnostics['path'] == '/test/load'
+            assert diagnostics['provider'] == 'OS counters'
+            assert [number for _, number in diagnostics['points']] == [73]
             runner = AgentOutput(sender, output_session, native(output_body['agent_id']))
             cleanup.callback(runner.close)
             state = eventually(lambda: browser.get('status') if len(browser.get('status')['panels']) == 4 else None)
+            hosts = {row['agent_id']: row for row in state['agents']}
+            telemetry_host = hosts[telemetry_body['agent_id']]
+            assert telemetry_host['connected']
+            assert datetime.fromisoformat(telemetry_host['last_telemetry_at']) >= datetime.fromisoformat(sample['observed_at'])
+            assert hosts[output_body['agent_id']]['connected']
+            assert hosts[output_body['agent_id']]['last_telemetry_at'] is None
             remote = [row for row in state['panels'] if row['display_ref']['agent_id'] == output_body['agent_id']]
             assert len(remote) == 2
             engine_id = state['agent']['agent_id']

@@ -508,12 +508,23 @@ byId("mosaic-push").addEventListener("click", (event) => action(mosaicMessage, a
 }, event.currentTarget));
 
 let pluginSettings;
+let pluginLoad;
+let selectedReading;
 const pluginPanel = byId("plugin-settings");
 const pluginMessage = byId("plugin-message");
+const sourceSettings = byId("selected-source-settings");
 
 async function loadPlugins() {
-  pluginSettings = await json("library/plugins");
-  drawPlugins();
+  if (!pluginLoad) {
+    pluginLoad = json("library/plugins").then((settings) => {
+      pluginSettings = settings;
+      drawPlugins();
+    }).finally(() => {
+      pluginLoad = undefined;
+      drawSourceSettings();
+    });
+  }
+  await pluginLoad;
 }
 
 function savePlugin(kind, changes) {
@@ -525,8 +536,65 @@ function savePlugin(kind, changes) {
       throw error;
     }
     drawPlugins();
+    drawSourceSettings();
     notice(pluginMessage, "Plugin settings saved.");
   });
+}
+
+function pluginControls(plugin) {
+  const controls = text("div", "", "editor-fields");
+  controls.append(labeled("Enabled", inputControl("checkbox", plugin.enabled,
+    (enabled) => savePlugin("enabled", { id: plugin.id, enabled }))));
+  if (plugin.id === "system-monitor") controls.append(labeled("Include IPv6", inputControl("checkbox",
+    pluginSettings.include_ipv6, (enabled) => savePlugin("ipv6", { enabled }))));
+  return controls;
+}
+
+function sourceFieldControls(plugin, item) {
+  const controls = text("div", "", "editor-fields");
+  const update = (key, value) => savePlugin("field", { id: plugin.id, field_id: item.field.id, [key]: value });
+  controls.append(
+    labeled("Display name", inputControl("text", item.display, (value) => update("display", value), { maxlength: 32, required: true })),
+    labeled("Show in widget catalog", inputControl("checkbox", item.picker, (value) => update("picker", value))),
+  );
+  if (plugin.id !== "weather") controls.append(labeled("Smoothing", selectControl(
+    ["OFF", "AVERAGE OF 3", "AVERAGE OF 5"].map((value) => [value, value]), item.smoothing,
+    (value) => update("smoothing", value))), labeled("Sample interval (ms)", inputControl("number", item.sample_ms,
+    (value) => update("sample_ms", value), { min: plugin.id === "system-monitor" ? 1000 : 100, max: 60000, required: true })));
+  return controls;
+}
+
+function selectedSourceConfig() {
+  const plugin = pluginSettings?.plugins.find(({ id }) => id === selectedReading?.source_ref.plugin_id);
+  const field = plugin?.fields.find((item) => item.field.id === selectedReading.field_id);
+  return { plugin, field };
+}
+
+function drawSourceSettings() {
+  if (!selectedReading) {
+    sourceSettings.replaceChildren();
+    return;
+  }
+  if (selectedReading.source_ref.agent_id !== status.agent.agent_id) {
+    sourceSettings.replaceChildren(text("p", "Manage this source on its host."));
+    return;
+  }
+  const { plugin, field } = selectedSourceConfig();
+  if (!field) {
+    sourceSettings.replaceChildren(text("p", pluginLoad ? "Loading source settings…" : "Source settings are unavailable."));
+    if (!pluginLoad) sourceSettings.append(button("Reload source settings", () => {
+      void action(pluginMessage, loadPlugins);
+      drawSourceSettings();
+    }));
+    return;
+  }
+  sourceSettings.replaceChildren(
+    text("h4", "Source settings"),
+    sourceFieldControls(plugin, field),
+    text("h4", plugin.name),
+    pluginControls(plugin),
+  );
+  if (plugin.id === "weather") sourceSettings.append(weatherControls(pluginSettings.weather));
 }
 
 function drawPlugins() {
@@ -535,29 +603,17 @@ function drawPlugins() {
     const fold = document.createElement("details");
     fold.dataset.plugin = plugin.id;
     fold.open = Boolean([...editor.querySelectorAll("details[open]")].find((row) => row.dataset.plugin === plugin.id));
-    fold.append(text("summary", plugin.name), labeled("Enabled", inputControl("checkbox", plugin.enabled,
-      (enabled) => savePlugin("enabled", { id: plugin.id, enabled }))));
-    if (plugin.id === "system-monitor") fold.append(labeled("Include IPv6", inputControl("checkbox",
-      pluginSettings.include_ipv6, (enabled) => savePlugin("ipv6", { enabled }))));
+    fold.append(text("summary", plugin.name), pluginControls(plugin));
     if (plugin.id === "weather") fold.append(weatherControls(pluginSettings.weather));
     if (plugin.fields.length) {
       const select = selectControl(plugin.fields.map((item) => [item.field.id, item.display]), "", showField);
       const previous = [...editor.querySelectorAll("details")].find((row) => row.dataset.plugin === plugin.id);
       select.value = previous?.querySelector("select[data-field-choice]")?.value || plugin.fields[0].field.id;
       select.dataset.fieldChoice = "";
-      const settings = text("div", "", "editor-fields");
+      const settings = document.createElement("div");
       function showField() {
         const item = plugin.fields.find((field) => field.field.id === select.value);
-        if (!item) return;
-        const update = (key, value) => savePlugin("field", { id: plugin.id, field_id: item.field.id, [key]: value });
-        settings.replaceChildren(
-          labeled("Display name", inputControl("text", item.display, (value) => update("display", value), { maxlength: 32, required: true })),
-          labeled("Show in widget catalog", inputControl("checkbox", item.picker, (value) => update("picker", value))),
-        );
-        if (plugin.id !== "weather") settings.append(labeled("Smoothing", selectControl(
-          ["OFF", "AVERAGE OF 3", "AVERAGE OF 5"].map((value) => [value, value]), item.smoothing,
-          (value) => update("smoothing", value))), labeled("Sample interval (ms)", inputControl("number", item.sample_ms,
-          (value) => update("sample_ms", value), { min: plugin.id === "system-monitor" ? 1000 : 100, max: 60000, required: true })));
+        settings.replaceChildren(...(item ? [sourceFieldControls(plugin, item)] : []));
       }
       showField();
       fold.append(labeled("Field", select), settings);
@@ -599,6 +655,13 @@ function weatherControls(weather) {
 }
 
 pluginPanel.addEventListener("toggle", () => { if (pluginPanel.open) action(pluginMessage, loadPlugins); });
+document.addEventListener("studio-source-selected", ({ detail }) => {
+  selectedReading = detail;
+  if (detail?.source_ref.agent_id === status.agent.agent_id && !selectedSourceConfig().field) {
+    void action(pluginMessage, loadPlugins);
+  }
+  drawSourceSettings();
+});
 
 document.addEventListener("studio-locked", () => {
   authoringEpoch = undefined;

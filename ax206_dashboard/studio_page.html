@@ -199,25 +199,74 @@
         <div class="view-heading"><h2 id="telemetry-title" tabindex="-1">Data sources</h2></div>
         <div class="page-grid-row sources-workspace">
           <section class="card">
-            <div class="section-header"><h3>Source selection</h3></div>
+            <div class="section-header"><h3>Sources</h3></div>
             <div class="fields">
               <div><label for="source-agent">Source host</label><select id="source-agent"><option value="">All hosts</option></select></div>
-              <div><label for="source-choice">Source</label><select id="source-choice"><option value="">All sources</option></select></div>
+              <div><label for="source-search">Search sources</label><input id="source-search" type="search" placeholder="CPU, temperature, weather…" autocomplete="off"></div>
             </div>
-            <details id="plugin-settings">
-              <summary>Plugin settings</summary>
-              <div id="plugin-editor"></div>
+            <button type="button" id="source-overview" aria-pressed="true" aria-controls="source-readings">All sources</button>
+            <div id="source-catalog"></div>
+          </section>
+          <div class="source-content">
+            <div class="source-body">
+              <div class="source-reading">
+                <section id="source-readings" class="card">
+                  <div class="section-header"><h3>Live readings</h3><span id="sample-time"></span></div>
+                  <dl id="sources" class="sources"></dl>
+                  <p id="source-readings-empty" hidden>No enabled sources on the selected hosts.</p>
+                  <details id="source-details" hidden>
+                    <summary>More sources</summary>
+                    <dl id="more-sources" class="sources"></dl>
+                  </details>
+                </section>
+                <section id="selected-source" class="card" aria-labelledby="selected-source-title" hidden>
+                  <div class="section-header"><h3 id="selected-source-title"></h3><span id="selected-source-host"></span></div>
+                  <dl class="source-current">
+                    <div><dt>Current</dt><dd id="selected-source-value"></dd></div>
+                    <div><dt>Status</dt><dd id="selected-source-state"></dd></div>
+                    <div><dt>Sampled</dt><dd id="selected-source-time"></dd></div>
+                  </dl>
+                  <section class="source-diagnostics" aria-labelledby="source-trend-title">
+                    <h4 id="source-trend-title">Last 60 seconds</h4>
+                    <p id="source-trend-empty">Waiting for samples…</p>
+                    <div id="source-trend-plot" hidden>
+                      <canvas id="source-trend" width="480" height="96" role="img"></canvas>
+                      <div class="source-trend-axis" aria-hidden="true"><span>60 seconds ago</span><span>Now</span></div>
+                      <dl class="source-diagnostic-facts">
+                        <div><dt>Min</dt><dd id="source-min"></dd></div>
+                        <div><dt>Max</dt><dd id="source-max"></dd></div>
+                      </dl>
+                    </div>
+                    <dl class="source-diagnostic-facts">
+                      <div><dt>Hardware</dt><dd id="source-hardware">—</dd></div>
+                      <div><dt>Sensor path</dt><dd id="source-path">—</dd></div>
+                      <div><dt>Provider</dt><dd id="source-provider">—</dd></div>
+                    </dl>
+                  </section>
+                  <div id="selected-source-settings"></div>
+                </section>
+              </div>
+              <aside class="source-context">
+                <section id="source-usage" class="card source-usage" aria-labelledby="source-usage-title" hidden>
+                  <div class="section-header"><h3 id="source-usage-title">Used By</h3><span id="source-usage-count"></span></div>
+                  <p id="source-usage-status" class="notice" role="status"></p>
+                  <ul id="source-usage-list" role="list"></ul>
+                  <button type="button" id="source-usage-retry" hidden>Retry</button>
+                </section>
+                <section class="card source-health" aria-labelledby="source-health-title">
+                  <div class="section-header"><h3 id="source-health-title">Agent Health</h3></div>
+                  <ul id="source-health-list" role="list"></ul>
+                </section>
+              </aside>
+            </div>
+            <section class="card source-plugin-card">
               <p id="plugin-message" class="notice" role="status"></p>
-            </details>
-          </section>
-          <section class="card">
-            <div class="section-header"><h3>Live readings</h3><span id="sample-time"></span></div>
-            <dl id="sources" class="sources"></dl>
-            <details id="source-details" hidden>
-              <summary>More sources</summary>
-              <dl id="more-sources" class="sources"></dl>
-            </details>
-          </section>
+              <details id="plugin-settings">
+                <summary>Plugin settings</summary>
+                <div id="plugin-editor"></div>
+              </details>
+            </section>
+          </div>
         </div>
       </section>
       <section class="studio-view page-grid settings-view" data-studio-view="settings-title" aria-labelledby="settings-title" hidden>

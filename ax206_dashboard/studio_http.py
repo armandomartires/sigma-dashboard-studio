@@ -13,7 +13,7 @@ import time
 from urllib.parse import parse_qs, urlsplit
 
 from ax206_dashboard.service_data import read_json, write_json
-from ax206_dashboard.studio_api import StudioError
+from ax206_dashboard.studio_api import StudioError, source_reference
 from ax206_dashboard.weather import WeatherClient
 
 
@@ -266,7 +266,13 @@ class StudioHandler(BaseHTTPRequestHandler):
             if resource in ('status', 'inventory'):
                 return self.send(200, api.status())
             if resource == 'sources':
-                return self.send(200, api.sources())
+                keys = ('agent_id', 'plugin_id', 'source_id')
+                selected = (source_reference(*(query.get(key, [''])[0] for key in keys))
+                            if any(key in query for key in keys) else None)
+                return self.send(200, api.sources(selected))
+            if resource == 'sources/used-by':
+                return self.send(200, api.source_usage(*(query.get(key, [''])[0]
+                                                        for key in ('agent_id', 'plugin_id', 'source_id'))))
             if resource == 'designs':
                 return self.send(200, {'designs': [{'id': key, 'name': design['name']} for key, design in api.designs()]})
             if resource == 'library/canvases':

@@ -220,6 +220,10 @@ class Assignments:
                     raise ValueError('Invalid saved assignment revision.')
                 if 'canvas_size' in target and not valid_canvas_size(target['canvas_size']):
                     raise ValueError('Invalid assigned canvas dimensions.')
+                if 'canvas_name' in target and (not isinstance(target['canvas_name'], str)
+                                                  or not target['canvas_name'].strip()
+                                                  or len(target['canvas_name']) > 120):
+                    raise ValueError('Invalid assigned canvas name.')
             mosaic = state['mosaic']
             if mosaic is not None:
                 MosaicArrangement.from_record(mosaic['arrangement'])
@@ -346,11 +350,13 @@ class Assignments:
                 self._start_mosaic()
         return self.view()
 
-    def start(self, panel, widgets, *, canvas_size=(480, 320)):
+    def start(self, panel, widgets, *, canvas_size=(480, 320), canvas_name=None):
         name = panel['name']
         widgets = clean_widgets(widgets)
         revision = self.state['revision'] + 1
         target = {'panel': panel, 'widgets': widgets, 'revision': revision}
+        if canvas_name is not None:
+            target['canvas_name'] = canvas_name
         if tuple(canvas_size) != (480, 320):
             target['canvas_size'] = list(canvas_size)
         targets = {**self.state['targets'], name: target}

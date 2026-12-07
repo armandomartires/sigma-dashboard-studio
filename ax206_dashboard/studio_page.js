@@ -148,8 +148,12 @@ function showView(focus = false) {
   if (fragment === "plugin-settings") byId("plugin-settings").open = true;
   const heading = byId(selected.dataset.studioView);
   if (focus) {
-    heading.focus({ preventScroll: true });
-    window.scrollTo(0, 0);
+    if (fragment === "plugin-settings") {
+      byId("plugin-settings").querySelector("summary").focus();
+    } else {
+      heading.focus({ preventScroll: true });
+      window.scrollTo(0, 0);
+    }
   }
   document.dispatchEvent(new CustomEvent("studio-view", { detail: selected.dataset.studioView }));
 }
@@ -664,34 +668,298 @@ function showStatus(next) {
   buttons();
 }
 
-function showSources(readings, forceStale = false) {
-  const hosts = byId("source-agent");
-  const choice = byId("source-choice");
-  setOptions(hosts, (status?.agents || [status.agent]).map((agent) =>
-    [agent.agent_id, `${agent.hostname || "This computer"} · ${agent.agent_id.slice(0, 8)}`]), "All hosts");
-  const available = readings.sources.filter((source) => !hosts.value || source.source_ref.agent_id === hosts.value);
-  setOptions(choice, available.map((source) => [JSON.stringify(source.source_ref),
-    `${source.label} · ${source.source_ref.agent_id.slice(0, 8)}`]), "All sources");
-  const rows = available.filter((source) => !choice.value || JSON.stringify(source.source_ref) === choice.value).map((source) => {
-    const row = document.createElement("div");
-    const hasValue = source.value !== null && source.value !== undefined && source.value !== "";
-    let { value, unit } = source;
-    if (hasValue && studioPreferences.units === "imperial" && unit === "°C" && Number.isFinite(Number(value))) {
-      value = Math.round((Number(value) * 1.8 + 32) * 10) / 10;
-      unit = "°F";
+const sourceHost = byId("source-agent");
+const sourceSearch = byId("source-search");
+const sourceCatalog = byId("source-catalog");
+const sourceOverview = byId("source-overview");
+const sourceRows = new Map();
+const sourcePluginNames = new Map([["system-monitor", "System Monitor"], ["weather", "Weather API"], ["basic", "System Info"]]);
+let sourceCatalogSignature;
+let selectedSourceKey = "";
+let sourceSettingsKey = "";
+let selectedSourceRef;
+let usageRevision;
+let usageRequest;
+const sourceUsageList = byId("source-usage-list");
+const sourceUsageStatus = byId("source-usage-status");
+const sourceUsageCount = byId("source-usage-count");
+const sourceUsageRetry = byId("source-usage-retry");
+
+async function showSourceUsage() {
+  usageRequest?.abort();
+  if (!selectedSourceRef || workspace.hidden || byId("telemetry-title").closest(".telemetry").hidden) return;
+  const controller = new AbortController();
+  usageRequest = controller;
+  usageRevision = `${status.epoch}/${status.revision}`;
+  const { agent_id, plugin_id, source_id } = selectedSourceRef;
+  sourceUsageList.replaceChildren();
+  sourceUsageCount.textContent = "";
+  sourceUsageRetry.hidden = true;
+  notice(sourceUsageStatus, "Looking up dashboards…");
+  try {
+    const query = new URLSearchParams({ agent_id, plugin_id, source_id });
+    const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(6500)]);
+    const { dashboards } = await json(`sources/used-by?${query}`, { signal });
+    if (controller.signal.aborted) return;
+    for (const { kind, name, outputs, widgets } of dashboards) {
+      const location = kind === "saved" ? "Saved canvas" : kind === "mosaic" ? "Pushed Mosaic" : "Pushed dashboard";
+      const row = document.createElement("li");
+      row.append(text("h4", name || outputs[0]), text("small", [location, ...(name ? outputs : [])].join(" · ")));
+      const list = document.createElement("ul");
+      list.setAttribute("role", "list");
+      for (const { path, kind: widgetKind, bindings } of widgets) {
+        const widget = text("li", path.join(" / "));
+        const role = bindings.includes("secondary") ? (bindings.length === 2 ? "Primary and secondary" : "Secondary") : "";
+        widget.append(text("small", [widgetKind, role].filter(Boolean).join(" · ")));
+        list.append(widget);
+      }
+      row.append(list);
+      sourceUsageList.append(row);
     }
-    const caption = hasValue ? [value, unit].filter((part) => part !== "").join(" ") : "—";
-    const state = forceStale && hasValue ? "stale" : source.state;
-    const reading = text("dd", caption);
-    if (state !== "fresh") reading.append(text("small", state === "stale" ? "Stale" : "Unavailable"));
-    row.append(text("dt", `${source.label} · ${source.source_ref.agent_id.slice(0, 8)}`), reading);
+    if (dashboards.length) {
+      const count = dashboards.reduce((total, dashboard) => total + dashboard.widgets.length, 0);
+      sourceUsageCount.textContent = `${count} ${count === 1 ? "widget" : "widgets"}`;
+    }
+    notice(sourceUsageStatus, dashboards.length ? "" : "No saved or pushed dashboard uses this source.");
+  } catch {
+    if (controller.signal.aborted) return;
+    notice(sourceUsageStatus, "Dashboard usage could not be loaded.", true);
+    sourceUsageRetry.hidden = false;
+  }
+}
+
+sourceUsageRetry.addEventListener("click", showSourceUsage);
+document.addEventListener("studio-view", showSourceUsage);
+document.addEventListener("studio-status", () => {
+  if (usageRevision !== `${status.epoch}/${status.revision}`) showSourceUsage();
+});
+document.addEventListener("studio-locked", () => {
+  usageRequest?.abort();
+  selectedSourceRef = undefined;
+  sourceSettingsKey = "";
+});
+
+function chooseSource(key) {
+  selectedSourceKey = key;
+  if (latestSources) showSources(latestSources, !connected);
+}
+
+function sourceReading(source, forceStale) {
+  const hasValue = source.value !== null && source.value !== undefined && source.value !== "";
+  let { value, unit } = source;
+  if (hasValue && studioPreferences.units === "imperial" && unit === "°C" && Number.isFinite(Number(value))) {
+    value = Math.round((Number(value) * 1.8 + 32) * 10) / 10;
+    unit = "°F";
+  }
+  const state = forceStale && hasValue ? "stale" : source.state;
+  return {
+    value: hasValue ? [value, unit].filter((part) => part !== "").join(" ") : "—",
+    state: state === "fresh" ? "Live" : state === "stale" ? "Stale" : "Unavailable",
+  };
+}
+
+function drawSourceTrend(detail, source, stale) {
+  const points = stale ? [] : detail?.points || [];
+  byId("source-trend-plot").hidden = !points.length;
+  const empty = byId("source-trend-empty");
+  empty.hidden = Boolean(points.length);
+  empty.textContent = stale ? "Telemetry is stale."
+    : detail ? "No numeric samples in the last 60 seconds." : "Waiting for diagnostics…";
+  for (const [field, id] of [["hardware", "source-hardware"], ["path", "source-path"], ["provider", "source-provider"]]) {
+    byId(id).textContent = detail?.[field] || "—";
+  }
+  if (!points.length) return;
+
+  const fahrenheit = studioPreferences.units === "imperial" && source.unit === "°C";
+  const unit = fahrenheit ? "°F" : source.unit;
+  const values = points.map(([, value]) => fahrenheit ? value * 1.8 + 32 : value);
+  const min = Math.min(...values);
+  const max = Math.max(...values);
+  const format = (value) => [new Intl.NumberFormat(undefined, { maximumSignificantDigits: 7 }).format(value), unit]
+    .filter(Boolean).join(" ");
+  byId("source-min").textContent = format(min);
+  byId("source-max").textContent = format(max);
+  const canvas = byId("source-trend");
+  const context = canvas.getContext("2d");
+  if (!context) return;
+  canvas.setAttribute("aria-label", `Last 60 seconds, ${points.length} ${points.length === 1 ? "sample" : "samples"}.`);
+  const palette = getComputedStyle(canvas);
+  const width = canvas.width, height = canvas.height;
+  context.clearRect(0, 0, width, height);
+  context.lineWidth = 1;
+  context.strokeStyle = palette.getPropertyValue("--line");
+  context.beginPath();
+  for (let quarter = 0; quarter <= 4; quarter++) {
+    const x = 4 + quarter * (width - 8) / 4;
+    context.moveTo(x, 0);
+    context.lineTo(x, height);
+  }
+  context.stroke();
+  const coordinates = points.map(([age], index) => [
+    4 + (1 - age / 60) * (width - 8),
+    min === max ? height / 2 : 5 + (max - values[index]) / (max - min) * (height - 10),
+  ]);
+  context.strokeStyle = context.fillStyle = palette.getPropertyValue("--accent");
+  context.lineWidth = 2;
+  context.beginPath();
+  context.moveTo(...coordinates[0]);
+  for (const point of coordinates.slice(1)) context.lineTo(...point);
+  context.stroke();
+  context.beginPath();
+  context.arc(...coordinates.at(-1), 3, 0, Math.PI * 2);
+  context.fill();
+}
+
+function showSourceCatalog(entries, showHosts) {
+  const terms = sourceSearch.value.toLowerCase().trim().split(/\s+/);
+  const matches = entries.filter(({ source, host, group, plugin }) => {
+    const searchable = [source.label, source.source_ref.source_id, host, group, plugin].join(" ").toLowerCase();
+    return terms.every((term) => searchable.includes(term));
+  });
+  const signature = JSON.stringify([Boolean(entries.length), matches.map(({ key, source, group, host }) =>
+    [key, source.label, group, showHosts ? host : ""])]);
+  if (signature !== sourceCatalogSignature) {
+    const focusedKey = document.activeElement?.dataset.sourceKey;
+    const groups = new Map();
+    sourceRows.clear();
+    for (const { key, source, group, host } of matches) {
+      if (!groups.has(group)) groups.set(group, text("ul", "", "source-group"));
+      const row = document.createElement("button");
+      row.type = "button";
+      row.dataset.sourceKey = key;
+      row.setAttribute("aria-controls", "selected-source");
+      const name = text("span", source.label);
+      if (showHosts) name.append(text("small", host));
+      const value = text("span", "", "source-row-value");
+      row.append(name, value);
+      row.addEventListener("click", () => chooseSource(key));
+      const item = document.createElement("li");
+      item.append(row);
+      groups.get(group).append(item);
+      sourceRows.set(key, { row, value });
+    }
+    sourceCatalog.replaceChildren(...[...groups].map(([group, list]) => {
+      const section = document.createElement("section");
+      section.append(text("h4", group), list);
+      return section;
+    }));
+    if (!matches.length) sourceCatalog.append(text("p", entries.length ? "No sources match your search." : "No enabled sources."));
+    sourceCatalogSignature = signature;
+    if (focusedKey) (sourceRows.get(focusedKey)?.row || sourceOverview).focus({ preventScroll: true });
+  }
+  for (const { key, reading } of matches) {
+    const { row, value } = sourceRows.get(key);
+    const pressed = String(key === selectedSourceKey);
+    if (row.getAttribute("aria-pressed") !== pressed) row.setAttribute("aria-pressed", pressed);
+    const caption = reading.state === "Live" ? reading.value : reading.state;
+    if (value.textContent !== caption) value.textContent = caption;
+    if (value.dataset.state !== reading.state) value.dataset.state = reading.state;
+  }
+}
+
+function agentLabels(agents) {
+  const names = agents.map((agent) => agent.hostname || "This computer");
+  return new Map(agents.map(({ agent_id }, index) => {
+    const name = names[index];
+    return [agent_id, names.indexOf(name) === names.lastIndexOf(name) ? name : `${name} · ${agent_id.slice(0, 8)}`];
+  }));
+}
+
+let agentHealthSignature;
+function showAgentHealth(agents, observedAt, offline) {
+  const labels = agentLabels(agents);
+  const rows = agents.map((agent) => {
+    const local = agent.agent_id === status.agent.agent_id;
+    const connection = agent.revoked ? "Revoked" : offline ? "Unknown"
+      : local || agent.connected ? "Connected" : "Disconnected";
+    const reported = local ? observedAt : agent.last_telemetry_at;
+    return { id: agent.agent_id, name: labels.get(agent.agent_id), connection, reported };
+  });
+  const signature = JSON.stringify([rows, studioPreferences.time_format]);
+  if (signature === agentHealthSignature) return;
+  const dateFormat = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "medium",
+    hourCycle: studioPreferences.time_format === "12" ? "h12" : "h23" });
+  byId("source-health-list").replaceChildren(...rows.map(({ id, name, connection, reported }) => {
+    const row = document.createElement("li");
+    row.dataset.agentId = id;
+    const heading = text("div", "", "source-health-heading");
+    const badge = text("span", connection);
+    badge.dataset.connected = connection === "Connected";
+    heading.append(text("h4", name), badge);
+    const validTime = reported && Number.isFinite(Date.parse(reported));
+    const lastReport = text("small", "Last telemetry · ");
+    if (validTime) {
+      const time = text("time", dateFormat.format(new Date(reported)));
+      time.dateTime = reported;
+      lastReport.append(time);
+    } else {
+      lastReport.append(connection === "Revoked" ? "No report available" : "No report since service start");
+    }
+    row.append(heading, lastReport);
+    return row;
+  }));
+  agentHealthSignature = signature;
+}
+
+function showSources(readings, forceStale = false) {
+  const inventory = status.agents || [status.agent];
+  const telemetryHosts = new Set(readings.sources.map(({ source_ref }) => source_ref.agent_id));
+  const agents = inventory.filter((agent) => agent.agent_id === status.agent.agent_id ||
+    (agent.connected && !agent.revoked && telemetryHosts.has(agent.agent_id)));
+  const hostNames = agentLabels(agents);
+  setOptions(sourceHost, [...hostNames], "All hosts");
+  showAgentHealth(inventory, readings.observed_at, forceStale);
+  const entries = readings.sources
+    .filter(({ source_ref }) => hostNames.has(source_ref.agent_id) &&
+      (!sourceHost.value || source_ref.agent_id === sourceHost.value))
+    .map((source) => {
+      const { plugin_id, agent_id } = source.source_ref;
+      const plugin = sourcePluginNames.get(plugin_id) || plugin_id.replaceAll("-", " ");
+      return {
+        key: sourceKey(source.source_ref), source, plugin, group: source.group || plugin,
+        host: hostNames.get(agent_id), reading: sourceReading(source, forceStale),
+      };
+    });
+  const selected = entries.find(({ key }) => key === selectedSourceKey);
+  if (!selected) selectedSourceKey = "";
+  const showHosts = !sourceHost.value && new Set(entries.map(({ source }) => source.source_ref.agent_id)).size > 1;
+  showSourceCatalog(entries, showHosts);
+  sourceOverview.setAttribute("aria-pressed", String(!selected));
+  byId("source-readings").hidden = Boolean(selected);
+  byId("selected-source").hidden = !selected;
+  byId("source-usage").hidden = !selected;
+  const settingsKey = selected ? JSON.stringify([selected.key, selected.source.field_id]) : "";
+  if (settingsKey !== sourceSettingsKey) {
+    sourceSettingsKey = settingsKey;
+    selectedSourceRef = selected?.source.source_ref;
+    showSourceUsage();
+    document.dispatchEvent(new CustomEvent("studio-source-selected", { detail: selected?.source }));
+  }
+  if (selected) {
+    const { source, host, reading } = selected;
+    const observed = source.observed_at || (source.source_ref.agent_id === status.agent.agent_id ? readings.observed_at : null);
+    byId("selected-source-title").textContent = source.label;
+    byId("selected-source-host").textContent = host;
+    byId("selected-source-value").textContent = reading.value;
+    byId("selected-source-state").textContent = reading.state;
+    byId("selected-source-time").textContent = observed ? localTime(observed) : "—";
+    const detail = readings.diagnostics;
+    drawSourceTrend(detail && sourceKey(detail.source_ref) === selected.key ? detail : null, source,
+      forceStale || reading.state === "Stale");
+    return;
+  }
+  const rows = entries.map(({ source, reading, host }) => {
+    const row = document.createElement("div");
+    const value = text("dd", reading.value);
+    if (reading.state !== "Live") value.append(text("small", reading.state));
+    row.append(text("dt", showHosts ? `${source.label} · ${host}` : source.label), value);
     return row;
   });
   byId("sample-time").textContent = readings.observed_at ? `Sampled ${localTime(readings.observed_at)}` : "";
   byId("sources").replaceChildren(...rows.slice(0, 8));
   byId("more-sources").replaceChildren(...rows.slice(8));
   byId("source-details").hidden = rows.length <= 8;
-  if (!rows.length) byId("sources").replaceChildren(text("div", "No enabled sources."));
+  byId("source-readings-empty").hidden = Boolean(rows.length);
 }
 
 async function listDesigns() {
@@ -769,14 +1037,19 @@ async function openStudio(focus) {
 }
 
 let latestSources;
-for (const id of ["source-agent", "source-choice"]) {
-  byId(id).addEventListener("change", () => { if (latestSources) showSources(latestSources, !connected); });
-}
+sourceHost.addEventListener("change", () => { if (latestSources) showSources(latestSources, !connected); });
+sourceSearch.addEventListener("input", () => { if (latestSources) showSources(latestSources, !connected); });
+sourceOverview.addEventListener("click", () => chooseSource(""));
 async function poll() {
   if (!token || !status) return;
   const params = new URLSearchParams({ epoch: status.epoch, after: status.cursor });
   try {
-    const [changes, samples] = await Promise.all([json(`events?${params}`), json("sources")]);
+    let sources = "sources";
+    if (selectedSourceRef && !byId("telemetry-title").closest(".telemetry").hidden) {
+      const { agent_id, plugin_id, source_id } = selectedSourceRef;
+      sources += `?${new URLSearchParams({ agent_id, plugin_id, source_id })}`;
+    }
+    const [changes, samples] = await Promise.all([json(`events?${params}`), json(sources)]);
     const event = changes.events.at(-1);
     if (event) showStatus({ ...event.status, cursor: event.id });
     latestSources = samples;

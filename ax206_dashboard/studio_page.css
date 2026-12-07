@@ -385,6 +385,92 @@ button:not(:disabled, .widget-hit, .widget-resize):hover { border-color: var(--a
   .device-manager .output { grid-column: 1 / span var(--display-summary-span); }
 }
 .sources-workspace .fields { grid-template-columns: minmax(0, 1fr); }
+#source-overview { width: 100%; margin-top: .8rem; text-align: start; }
+#source-catalog {
+  max-height: 55vh;
+  overflow: auto;
+  margin-top: .8rem;
+  padding: 0 .25rem .25rem;
+  scrollbar-gutter: stable;
+}
+#source-catalog h4, #selected-source-settings h4 {
+  margin: .55rem 0 .35rem;
+  color: var(--muted);
+  font: 600 .85rem/1.3 var(--heading);
+  letter-spacing: .1em;
+  text-transform: uppercase;
+}
+.source-group { display: grid; gap: .2rem; margin: 0; padding: 0; list-style: none; }
+.source-group button {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, auto);
+  align-items: center;
+  gap: .5rem;
+  width: 100%;
+  border-color: transparent;
+  text-align: start;
+  overflow-wrap: anywhere;
+}
+.source-group button[aria-pressed="true"] { background: var(--raised); }
+.source-group button:focus-visible { outline-offset: -2px; }
+.source-group small { display: block; color: var(--muted); font: .78rem "Share Tech Mono", monospace; }
+.source-row-value {
+  max-width: 6rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font: .78rem "Share Tech Mono", monospace;
+  text-transform: none;
+  letter-spacing: normal;
+}
+.source-row-value:not([data-state="Live"]) { color: var(--warning); }
+.source-content { display: grid; gap: var(--space); }
+.source-body, .source-context { display: grid; gap: var(--space); align-items: start; }
+.source-reading { min-width: 0; }
+@media (width > 74rem) {
+  .source-body { grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); }
+}
+.source-context { min-width: 0; overflow-wrap: anywhere; }
+.source-context h4 { margin: 0; font: 600 1rem/1.3 var(--heading); }
+.source-context ul { list-style: none; margin: 0; padding: 0; }
+.source-context li { padding-block: .4rem; }
+.source-context li + li { border-top: 1px solid var(--line); }
+.source-context :is(p, small) { color: var(--muted); font-size: .82rem; }
+.source-usage small { display: block; }
+.source-usage button { margin-top: .65rem; }
+.source-health-heading { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: .25rem .75rem; }
+.source-health-heading span { font-size: .82rem; color: var(--muted); }
+.source-health-heading [data-connected="true"] { color: var(--accent); }
+.source-health time { font-variant-numeric: tabular-nums; }
+.source-plugin-card > .notice { margin-top: 0; }
+.source-plugin-card > .notice:not(:empty) { margin-bottom: .65rem; }
+.source-plugin-card details { margin-top: 0; scroll-margin-top: calc(var(--masthead) + var(--space)); }
+.source-plugin-card summary { scroll-margin-top: calc(var(--masthead) + var(--space)); }
+.source-plugin-card #plugin-editor details { margin-top: .65rem; }
+.source-current {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: .6rem 1.5rem;
+  overflow-wrap: anywhere;
+}
+.source-current > :first-child { flex: 1 1 12rem; min-width: 0; }
+.source-current dt { font-size: .8rem; color: var(--muted); }
+#selected-source-value { font: 500 clamp(1.3rem, 3vw, 2.7rem)/1.2 Orbitron, var(--heading); white-space: pre-line; }
+#selected-source :is(h3, .section-header span) { overflow-wrap: anywhere; min-width: 0; }
+.source-diagnostics { border-top: 1px solid var(--line); margin-top: 1rem; padding-top: .65rem; }
+.source-diagnostics h4 { margin: 0 0 .4rem; font: 600 .95rem/1.3 var(--heading); letter-spacing: .08em; }
+.source-diagnostic-facts {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 7.25rem), 1fr));
+  gap: .55rem 1rem; margin-top: .65rem; overflow-wrap: anywhere;
+}
+.source-diagnostic-facts dt, .source-trend-axis, #source-trend-empty { color: var(--muted); font-size: .82rem; }
+#source-trend { display: block; width: 100%; height: auto; min-height: 3rem; background: var(--inset); }
+.source-trend-axis { display: flex; justify-content: space-between; gap: .5rem; }
+#selected-source-settings:not(:empty) { border-top: 1px solid var(--line); margin-top: 1rem; padding-top: .6rem; }
+@media (width <= 43rem) {
+  #source-catalog { max-height: 13rem; }
+}
 .sources { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr)); gap: .65rem; }
 .sources div { border: 1px solid var(--line); background: var(--inset); padding: .7rem .8rem; min-width: 0; overflow-wrap: anywhere; }
 .sources dt { color: var(--muted); font-size: .8rem; }

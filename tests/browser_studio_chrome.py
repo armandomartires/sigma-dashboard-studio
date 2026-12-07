@@ -7,6 +7,7 @@ import shutil
 import socket
 import subprocess
 from secrets import token_urlsafe
+from types import SimpleNamespace
 from uuid import uuid4
 
 import pytest
@@ -14,6 +15,7 @@ import pytest
 from ax206_dashboard import service_runtime
 from ax206_dashboard.agent_transport import AgentClient
 from ax206_dashboard.display_power import DisplayPower
+from ax206_dashboard.sensors import SystemSampler
 from ax206_dashboard.state_json import read_json, write_json
 from ax206_dashboard.studio_desktop import StudioDesktop
 from test_pairing import certificate  # noqa: F401 (fixture)
@@ -48,7 +50,13 @@ def test_studio_chrome_baseline(stage, tmp_path, monkeypatch):
     (stage[0] / 'discovery').mkdir(exist_ok=True)
     monkeypatch.setattr(service_runtime, 'StudioDesktop',
                         lambda path, prefs: StudioDesktop(path, prefs, startup_mode=lambda: 'automatic'))
-    with service(stage, display_power=DisplayPower(native_sleep=True, native_shutdown=True)) as (browser, code, _attached, _devices):
+    sensor_rows = {
+        'cpu-temp': {'number': 42.5, 'decimals': 1, 'hardware': 'Fixture CPU',
+                     'path': '/fixture/cpu/temp', 'provider': 'Fixture provider'},
+    }
+    sampler = SystemSampler(SimpleNamespace(read=lambda **_: sensor_rows, agent_cpu=lambda: None))
+    with service(stage, display_power=DisplayPower(native_sleep=True, native_shutdown=True),
+                 sampler=sampler) as (browser, code, _attached, _devices):
         browser.unlock(code)
         state = browser.get('status')
         refs = {row['display_ref']['device_key']: row['display_ref'] for row in state['panels']}
@@ -58,6 +66,12 @@ def test_studio_chrome_baseline(stage, tmp_path, monkeypatch):
             'widgets': [{'id': 'voltage', 'kind': 'READOUT', 'label': 'Voltage', 'value': '17',
                          'unit': 'V', 'x': 10, 'y': 35, 'w': 240, 'h': 120}],
         }
+        write_json(stage[0] / 'library/canvases/operator.canvas.json', document)
+        source = next(row for row in browser.get('sources')['sources'] if row['field_id'] == 'cpu-temp')
+        saved = {**document, 'name': 'Thermal dashboard', 'widgets': [
+            {**document['widgets'][0], 'label': 'Temperature gauge', 'source_ref': source['source_ref']},
+        ]}
+        assert browser.call('/api/v1/library/canvases', 'POST', {'document': saved})[0] == 201
         for key in KEYS:
             code_status, _ = browser.call('/api/v1/push-draft', 'POST', {
                 'epoch': state['epoch'], 'revision': state['revision'],

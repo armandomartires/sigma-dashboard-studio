@@ -40,6 +40,24 @@ def test_sampler_keeps_a_minute_of_history() -> None:
     assert displayed_value(smoothed, "OFF") == "32"
 
 
+def test_diagnostics_use_sample_age_and_skip_cached_readings(monkeypatch):
+    from types import SimpleNamespace
+
+    from ax206_dashboard import sensors
+
+    now = [0]
+    monkeypatch.setattr(sensors, 'time', SimpleNamespace(monotonic=lambda: now[0]))
+    sampler = SystemSampler(_Script())
+    sampler.intervals['cpu-load'] = 30000
+    expected = []
+    for now[0] in (0, 10, 31, 62):
+        reading = sampler.read().readings['cpu-load']
+        expected.append(len(reading.sample_times))
+    assert expected == [1, 1, 2, 3]
+    assert reading.history == (31.0, 33.0, 34.0)
+    assert sensors.diagnostic_points(zip(reading.sample_times, reading.history), now[0]) == [(31, 33), (0, 34)]
+
+
 def test_libre_names_prefer_the_package_sensor() -> None:
     rows = [
         {"Name": "CPU Core #1", "SensorType": "Temperature", "Value": 60},
